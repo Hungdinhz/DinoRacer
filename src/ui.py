@@ -1,348 +1,428 @@
-"""File này sẽ chuyên lo việc vẽ điểm số, vẽ nút bấm, vẽ màn hình"""
+"""
+UILayer - Lớp giao diện trong game (HUD, Parallax Background, Ground Tiles, Pause Menu,
+Game Over / Victory Card có nút bấm, Countdown 3-2-1, Tutorial, Achievement Toast).
+Tối ưu hiệu năng: không cấp phát Surface SRCALPHA hay Font mới trong vòng lặp vẽ.
+"""
+from __future__ import annotations
 
 import pygame
-import math
+from typing import Any, Optional, Tuple
 
-
-from config.settings import SCREEN_WIDTH, SCREEN_HEIGHT, TEXT_COLOR, INITIAL_SCORE
-from src.dino import GROUND_Y
-from src.utils import GO_GREEN, GO_RED
-from src.obstacle import create_obstacle
-from src.highscore import load_highscore, save_highscore
-from src.assets_loader import play_sound, load_image, CLOUD_POSITIONS
-from src.achievements import check_achievements
-from src.menu import settings as game_settings
+import config.settings as gs
+from src.assets_loader import get_item_sprite, load_image
+from src.i18n import t
 from src.utils import (
-    get_cached_font, get_gradient_bg, clear_gradient_cache,
-    get_hud_bg_surface, PARTICLE_COLORS, GO_RED, GO_GREEN,
+    GO_DANGER,
+    GO_GREEN,
+    GO_RED,
+    get_cached_font,
+    get_gradient_bg,
+    get_hud_bg_surface,
+    get_overlay_surface,
 )
 
-# Màu sắc UI
-BTN_COLOR = (70, 70, 70)
-BTN_HOVER = (100, 100, 100)
-BTN_TEXT = (255, 255, 255)
-SKY_TOP     = (100, 180, 230)
-SKY_BOT     = (255, 210, 120)
-GROUND_COL  = (160, 120, 60)
-GROUND_LINE = (120, 85, 35)
-CLOUD_COL   = (255, 255, 255)
-TEXT_LIGHT  = (255, 255, 255)
-GO_BORDER   = (255, 200, 50)
-
-# ==================== GLOBAL CACHES ====================
-# Tile cache
-_tile_cache = {}
+_bg_cache: dict = {}
+_tile_cache: dict = {}
+_icon_cache: dict = {}
 
 
-def _get_cached_tile(name, size):
-    """Cache ground tiles."""
-    key = (name, size)
+def clear_game_cache() -> None:
+    _bg_cache.clear()
+    _tile_cache.clear()
+    _icon_cache.clear()
+
+
+def _get_bg_image(index: int, w: int, h: int) -> Optional[pygame.Surface]:
+    key = (index, w, h)
+    if key not in _bg_cache:
+        _bg_cache[key] = load_image(f"background/bg{index}.png", (w, h))
+    return _bg_cache[key]
+
+
+def _get_ground_tiles(w: int, h: int) -> list[pygame.Surface]:
+    key = (w, h)
     if key not in _tile_cache:
-        _tile_cache[key] = load_image(f"tiles/{name}", size)
+        tiles = []
+        for idx in (1, 2, 3):
+            img = load_image(f"tiles/Tile_0{idx}.png", (w, h))
+            if img is not None:
+                tiles.append(img)
+        _tile_cache[key] = tiles
     return _tile_cache[key]
 
 
-def clear_game_cache():
-    """Xóa tất cả cache - gọi khi cần reset hoặc thay đổi settings."""
-    global _tile_cache
-    _tile_cache = {}
-    clear_gradient_cache()
+def _get_small_icon(item_key: str, size: Tuple[int, int]) -> Optional[pygame.Surface]:
+    key = (item_key, size)
+    if key not in _icon_cache:
+        sprite = get_item_sprite(item_key)
+        _icon_cache[key] = pygame.transform.smoothscale(sprite, size) if sprite is not None else None
+    return _icon_cache[key]
 
-
-# Background cache - sử dụng assets_loader hoặc fallback gradient
-_bg_cache = {}
-
-def _get_bg(bg_index):
-    if bg_index not in _bg_cache:
-        img = load_image(f"background/bg{bg_index}.png", (SCREEN_WIDTH, SCREEN_HEIGHT))
-        if img is None:
-            img = get_gradient_bg(SCREEN_WIDTH, SCREEN_HEIGHT, bg_index, SKY_TOP, SKY_BOT)
-        _bg_cache[bg_index] = img
-    return _bg_cache[bg_index]
-
-
-def clear_game_cache():
-    """Xóa tất cả cache - gọi khi cần reset hoặc thay đổi settings."""
-    global _bg_cache, _tile_cache
-    _bg_cache = {}
-    _tile_cache = {}
-    clear_gradient_cache()
 
 class UILayer:
-    def __init__(self, screen):
-        self.screen = screen
+    """Quản lý toàn bộ phần nền, HUD và các modal overlay trong màn chơi."""
 
-        # Sử dụng cached fonts thay vì tạo mới
-        self.font_hud   = get_cached_font('Arial', 24, bold=True)
-        self.font_large = get_cached_font('impact', 68, bold=True)
-        self.font_med   = get_cached_font('Arial', 30, bold=True)
-        self.font_small = get_cached_font('Arial', 20)
-        self.font_speed = get_cached_font('Arial', 18)
-        self.font_title = get_cached_font('Arial', 60, bold=True)
-        self.score = INITIAL_SCORE
-        self.highscore_human, self.highscore_ai = load_highscore()
-        self.highscore = self.highscore_human  # Hiển thị highscore của người chơi
-        self.is_ai_mode = False
+    def __init__(self, width: int = gs.SCREEN_WIDTH, height: int = gs.SCREEN_HEIGHT, ground_y: int = gs.GROUND_Y) -> None:
+        self.width = width
+        self.height = height
+        self.ground_y = ground_y
 
-        # Nút pause
-        self.pause_btn = pygame.Rect(SCREEN_WIDTH - 100, 10, 50, 50)
+        self.font = get_cached_font("vn", 22, bold=True)
+        self.font_large = get_cached_font("vn", 52, bold=True)
+        self.font_medium = get_cached_font("vn", 30, bold=True)
+        self.font_small = get_cached_font("vn", 20, bold=True)
+        self.font_tiny = get_cached_font("vn", 16)
 
-        #Nut trong menu Pause
-        btn_w, btn_h = 200, 50
-        gap = 20
-        self.items = ["Resume", "Restart", "Quit"]
-        self._calculate_pause_menu_positions(btn_w, btn_h, gap)
+        self.ground_offset = 0.0
+        self.bg_offset = 0.0
+        self.pause_btn_rect = pygame.Rect(self.width - 66, 16, 48, 48)
 
-        self.bg_offset = 0
-        self.particles = []  # Particles khi chết
-        self.dust_particles = []  # Bụi khi chạy
-        self._dust_spawn_timer = 0  # Timer để spawn bụi
-        self.go_flash_timer = 0
-        self.bg_index = 1
+        # Nút bấm trên Pause & Game Over overlays (tọa độ virtual 1280x720)
+        cx = self.width // 2
+        cy = self.height // 2
+        self.pause_buttons = {
+            "resume": pygame.Rect(cx - 140, cy - 35, 280, 52),
+            "restart": pygame.Rect(cx - 140, cy + 32, 280, 52),
+            "menu": pygame.Rect(cx - 140, cy + 99, 280, 52),
+        }
+        self.gameover_buttons = {
+            "restart": pygame.Rect(cx - 210, cy + 125, 195, 54),
+            "menu": pygame.Rect(cx + 15, cy + 125, 195, 54),
+        }
+        self.tutorial_btn_rect = pygame.Rect(cx - 130, cy + 145, 260, 54)
 
-        # Notification system
-        self.notifications = []  # list of {"text", "color", "timer", "max_timer", "y_offset"}
+        # Achievement toast queue
+        self._toast_queue: list[dict[str, Any]] = []
+        self._current_toast: Optional[dict[str, Any]] = None
+        self._toast_timer: float = 0.0
 
-    def add_notification(self, text, color=(255, 255, 255), duration=90):
-        """Thêm thông báo hiệu ứng item."""
-        self.notifications.append({
-            "text": text,
-            "color": color,
-            "timer": duration,
-            "max_timer": duration,
-            "y_offset": 0.0,
-        })
+        # Milestone banner
+        self._milestone_text: Optional[str] = None
+        self._milestone_timer: float = 0.0
 
-    def update_notifications(self):
-        """Cập nhật notification: giảm timer, xóa hết."""
-        alive = []
-        for n in self.notifications:
-            n["timer"] -= 1
-            n["y_offset"] -= 1.0  # trôi lên
-            if n["timer"] > 0:
-                alive.append(n)
-        self.notifications = alive
+    def reset_scroll(self) -> None:
+        self.ground_offset = 0.0
+        self.bg_offset = 0.0
+        self._milestone_text = None
+        self._milestone_timer = 0.0
 
-    def draw_notifications(self):
-        """Vẽ các notification đang active."""
-        for i, n in enumerate(self.notifications):
-            # Fade: alpha giảm dần
-            alpha = int(255 * (n["timer"] / n["max_timer"]))
-            if alpha <= 0:
+    def update(self, game_speed: float, dt: float = 1.0 / 60.0) -> None:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        step = dt * gs.REF_FPS
+        self.ground_offset = (self.ground_offset + game_speed * step) % 360.0
+        self.bg_offset = (self.bg_offset + game_speed * 0.25 * step) % float(self.width)
+
+        if self._milestone_timer > 0.0:
+            self._milestone_timer = max(0.0, self._milestone_timer - dt)
+            if self._milestone_timer <= 0.0:
+                self._milestone_text = None
+
+        if self._current_toast is not None:
+            self._toast_timer -= dt
+            if self._toast_timer <= 0.0:
+                self._current_toast = None
+
+        if self._current_toast is None and self._toast_queue:
+            self._current_toast = self._toast_queue.pop(0)
+            self._toast_timer = gs.ACHIEVEMENT_POPUP_DURATION
+
+    def queue_achievements(self, unlocked_list: list[dict[str, Any]]) -> None:
+        if not unlocked_list:
+            return
+        self._toast_queue.extend(unlocked_list)
+        from src.assets_loader import play_sound
+        play_sound("achievement", volume=0.85)
+
+    def trigger_milestone(self, score_value: int) -> None:
+        self._milestone_text = f"{t('milestone')} {score_value}!"
+        self._milestone_timer = gs.MILESTONE_BANNER_DURATION
+
+    def draw_environment(self, screen: pygame.Surface, bg_index: int = 1, shake_offset: Tuple[int, int] = (0, 0)) -> None:
+        """Vẽ background parallax và mặt đất kín đáy màn hình (sửa lỗi hở 30px)."""
+        ox, oy = shake_offset
+        bg_img = _get_bg_image(bg_index, self.width, self.height)
+        if bg_img is not None:
+            x1 = -int(self.bg_offset) + ox
+            screen.blit(bg_img, (x1, oy))
+            screen.blit(bg_img, (x1 + self.width, oy))
+            # Phủ nhẹ bầu trời giúp chướng ngại vật & HUD nổi bật rõ ràng
+            screen.blit(get_overlay_surface(self.width, self.height, (255, 255, 255, 45)), (0, 0))
+        else:
+            screen.blit(get_gradient_bg(self.width, self.height, bg_index=bg_index), (ox, oy))
+
+        # Mặt đất kéo dài từ (ground_y - 24) xuống hết tận self.height (không còn khoảng hở)
+        tile_top = self.ground_y - 24
+        tile_h = (self.height - tile_top) + 12
+        tile_w = 120
+        tiles = _get_ground_tiles(tile_w, tile_h)
+        if tiles:
+            start_x = -int(self.ground_offset % (tile_w * len(tiles))) + ox
+            idx = 0
+            x = start_x
+            while x < self.width + tile_w:
+                screen.blit(tiles[idx % len(tiles)], (x, tile_top + oy))
+                x += tile_w
+                idx += 1
+        else:
+            pygame.draw.rect(screen, (95, 85, 75), (0, self.ground_y + oy, self.width, self.height - self.ground_y))
+            pygame.draw.line(screen, (60, 50, 45), (0, self.ground_y + oy), (self.width, self.ground_y + oy), 3)
+
+    def draw_score(
+        self,
+        screen: pygame.Surface,
+        score: int,
+        highscore: int,
+        coins_run: int = 0,
+        combo_mult: int = 1,
+        extra_line: Optional[str] = None,
+    ) -> None:
+        """Vẽ cụm điểm số, kỷ lục, xu và combo góc trên trái."""
+        panel = get_hud_bg_surface()
+        screen.blit(panel, (16, 14))
+
+        score_txt = self.font.render(f"{t('score')}: {int(score):05d}", True, (255, 255, 255))
+        best_txt = self.font_tiny.render(f"{t('best')}: {int(max(highscore, score)):05d}   |   {t('coins_label')}: +{coins_run}", True, (255, 220, 110))
+        screen.blit(score_txt, (28, 22))
+        screen.blit(best_txt, (28, 52))
+
+        y_cursor = 92
+        if combo_mult > 1:
+            combo_bg = get_overlay_surface(155, 32, (220, 115, 20, 210))
+            screen.blit(combo_bg, (16, y_cursor))
+            pygame.draw.rect(screen, (255, 230, 110), (16, y_cursor, 155, 32), 2, border_radius=8)
+            ct = self.font_small.render(f"{t('combo')} x{combo_mult}", True, (255, 255, 255))
+            screen.blit(ct, (26, y_cursor + 3))
+            y_cursor += 38
+
+        if extra_line:
+            extra_bg = get_overlay_surface(230, 32, (20, 28, 52, 185))
+            screen.blit(extra_bg, (16, y_cursor))
+            et = self.font_small.render(extra_line, True, (255, 235, 160))
+            screen.blit(et, (26, y_cursor + 4))
+
+    def draw_pause_button(self, screen: pygame.Surface, mouse_pos: Optional[Tuple[int, int]] = None) -> None:
+        r = self.pause_btn_rect
+        hovered = mouse_pos is not None and r.collidepoint(mouse_pos)
+        bg = get_overlay_surface(r.width, r.height, (25, 35, 60, 205 if hovered else 155))
+        screen.blit(bg, r.topleft)
+        border_col = (255, 215, 70) if hovered else (220, 230, 255)
+        pygame.draw.rect(screen, border_col, r, 2, border_radius=10)
+        # Vẽ ký hiệu || rõ nét
+        pygame.draw.rect(screen, (255, 255, 255), (r.x + 15, r.y + 13, 6, 22), border_radius=2)
+        pygame.draw.rect(screen, (255, 255, 255), (r.x + 27, r.y + 13, 6, 22), border_radius=2)
+
+    def is_pause_button_clicked(self, pos: Tuple[int, int]) -> bool:
+        return self.pause_btn_rect.collidepoint(pos)
+
+    def draw_buffs(
+        self,
+        screen: pygame.Surface,
+        shield_timer: float = 0.0,
+        speed_timer: float = 0.0,
+        x2_timer: float = 0.0,
+        sword_charges: int = 0,
+        origin_x: int = 290,
+        origin_y: int = 18,
+    ) -> None:
+        """Vẽ thanh tiến độ các buff đang kích hoạt (tính theo giây)."""
+        x = origin_x
+        y = origin_y
+        bar_w, bar_h = 128, 22
+
+        buffs = [
+            ("shield", shield_timer, gs.SHIELD_BUFF_DURATION, (60, 205, 255)),
+            ("speed", speed_timer, gs.SPEED_BUFF_DURATION, (255, 120, 50)),
+            ("x2", x2_timer, gs.X2_BUFF_DURATION, (185, 95, 255)),
+        ]
+        for key, remaining, max_dur, color in buffs:
+            if remaining <= 0.0:
                 continue
-            text_surf = self.font_med.render(n["text"], True, n["color"])
-            text_surf.set_alpha(alpha)
-            # Vẽ ở giữa màn hình, mỗi cái cách nhau 40px
-            y = SCREEN_HEIGHT // 2 - 80 + i * 40 + n["y_offset"]
-            x = SCREEN_WIDTH // 2 - text_surf.get_width() // 2
-            self.screen.blit(text_surf, (x, y))
+            ratio = max(0.0, min(1.0, remaining / max(0.1, max_dur)))
+            icon = _get_small_icon(key, (24, 24))
+            if icon is not None:
+                screen.blit(icon, (x, y - 1))
+            bx = x + 28
+            pygame.draw.rect(screen, (25, 28, 42), (bx, y + 2, bar_w, bar_h - 4), border_radius=6)
+            fill_w = max(4, int(bar_w * ratio))
+            pygame.draw.rect(screen, color, (bx, y + 2, fill_w, bar_h - 4), border_radius=6)
+            pygame.draw.rect(screen, (240, 240, 255), (bx, y + 2, bar_w, bar_h - 4), 1, border_radius=6)
+            sec_txt = self.font_tiny.render(f"{remaining:.1f}s", True, (255, 255, 255))
+            screen.blit(sec_txt, (bx + bar_w + 6, y + 1))
+            x += bar_w + 82
 
-    def _calculate_pause_menu_positions(self, btn_w, btn_h, gap):
-        """Tính vị trí các nút trong menu Pause"""
-        cx = SCREEN_WIDTH // 2
-        total_h = len(self.items) * btn_h + (len(self.items) - 1) * gap
-        start_y = SCREEN_HEIGHT // 2 - total_h // 2 + 80
-        self.pause_menu_rects = {}
-        for i, item in enumerate(self.items):
-            rect = pygame.Rect(cx - btn_w // 2, start_y + i * (btn_h + gap), btn_w, btn_h)
-            self.pause_menu_rects[item] = rect
-    
-    def draw_score(self, score, highscore):
-        """Vẽ điểm số và high score ở góc trên"""
-        text = self.font.render(f"Score: {score}", True, TEXT_COLOR)
-        self.screen.blit(text, (SCREEN_WIDTH // 2 - 50, 10))
-
-        text = self.font.render(f"High Score: {highscore}", True, TEXT_COLOR)
-        self.screen.blit(text, (SCREEN_WIDTH // 2 - 80, 50))
-
-    def _draw_pause_btn(self, is_paused):
-        mouse_pos = pygame.mouse.get_pos()
-        hover = self.pause_btn.collidepoint(mouse_pos)
-        color = (180, 180, 180) if hover else (80, 80, 80)
-        pygame.draw.rect(self.screen, color, self.pause_btn, border_radius=8)
-        pygame.draw.rect(self.screen, (220, 220, 220), self.pause_btn, 2, border_radius=8)
-        if is_paused:
-            pygame.draw.polygon(self.screen, TEXT_LIGHT, [
-                (self.pause_btn.left + 14, self.pause_btn.top + 11),
-                (self.pause_btn.left + 14, self.pause_btn.bottom - 11),
-                (self.pause_btn.right - 10, self.pause_btn.centery),
-            ])
-        else:
-            pygame.draw.rect(self.screen, TEXT_LIGHT,
-                             (self.pause_btn.left + 11, self.pause_btn.top + 11, 9, 28))
-            pygame.draw.rect(self.screen, TEXT_LIGHT,
-                             (self.pause_btn.left + 30, self.pause_btn.top + 11, 9, 28))
-
-    def _draw_button(self, rect, text):
-        mouse_pos = pygame.mouse.get_pos()
-        color = BTN_HOVER if rect.collidepoint(mouse_pos) else BTN_COLOR
-        pygame.draw.rect(self.screen, color, rect, border_radius=10)
-        pygame.draw.rect(self.screen, (200, 200, 200), rect, 2, border_radius=10)
-        
-        txt_surf = self.font_hud.render(text, True, BTN_TEXT)
-        txt_rect = txt_surf.get_rect(center=rect.center)
-        self.screen.blit(txt_surf, txt_rect)
-
-    def _draw_background(self, current_bg_offset):
-        bg = _get_bg(self.bg_index)
-        ox = int(current_bg_offset) % SCREEN_WIDTH
-        self.screen.blit(bg, (-ox, 0))
-        if ox > 0:
-            self.screen.blit(bg, (SCREEN_WIDTH - ox, 0))
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-        # (255, 255, 255, 70) là màu trắng với độ mờ 70/255. 
-        # Nếu bạn muốn không gian u ám/tối hơn, hãy đổi thành màu đen: (0, 0, 0, 80)
-        overlay.fill((255, 255, 255, 100)) 
-        self.screen.blit(overlay, (0, 0))
-    
-    def draw_pause_menu(self):
-        # Vẽ nền mờ
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-        overlay.fill((255, 255, 255, 128)) # Màu trắng mờ
-        self.screen.blit(overlay, (0,0))
-
-        title = self.font_hud.render("PAUSED", True, (255, 255, 255))
-        self.screen.blit(title, title.get_rect(center=(SCREEN_WIDTH//2, SCREEN_HEIGHT//2 - 150)))
-
-        for item, rect in self.pause_menu_rects.items():
-            self._draw_button(rect, item)
-
-    def _draw_ground(self, current_ground_offset):
-        tile_h = SCREEN_HEIGHT - GROUND_Y
-        tile_w = 64
-        y_offset = 30
-        # Sử dụng cached tile
-        tile = _get_cached_tile("Tile_02.png", (tile_w, tile_h))
-        if tile:
-            offset = int(current_ground_offset) % tile_w
-            for x in range(-tile_w, SCREEN_WIDTH + tile_w, tile_w):
-                self.screen.blit(tile, (x - offset, GROUND_Y- y_offset))
-        else:
-            pygame.draw.rect(self.screen, GROUND_COL,
-                             (0, GROUND_Y, SCREEN_WIDTH, tile_h))
-            pygame.draw.line(self.screen, GROUND_LINE,
-                             (0, GROUND_Y), (SCREEN_WIDTH, GROUND_Y), 3)
-            for i in range(-1, SCREEN_WIDTH // 40 + 2):
-                x = i * 40 - int(current_ground_offset) % 40
-                pygame.draw.line(self.screen, GROUND_LINE,
-                                 (x, GROUND_Y + 10), (x + 22, GROUND_Y + 10), 1)
-
-
-    def draw_game_over(self, score):
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 180))
-        self.screen.blit(overlay, (0, 0))
-        
-        pw, ph = 400, 280
-        px = SCREEN_WIDTH // 2 - pw // 2
-        py = SCREEN_HEIGHT // 2 - ph // 2
-        
-        pygame.draw.rect(self.screen, (20, 20, 30), (px, py, pw, ph), border_radius=15)
-        pygame.draw.rect(self.screen, (255, 80, 80), (px, py, pw, ph), 3, border_radius=15)
-        
-        title = self.font_title.render("GAME OVER", True, (255, 215, 0))  # Yellow/Gold
-        self.screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, py + 50)))
-        
-        score_label = self.font_small.render("SCORE", True, (180, 180, 180))
-        self.screen.blit(score_label, score_label.get_rect(center=(SCREEN_WIDTH // 2, py + 110)))
-        
-        score_value = self.font_hud.render(f"{score:05d}", True, (255, 230, 80))
-        self.screen.blit(score_value, score_value.get_rect(center=(SCREEN_WIDTH // 2, py + 140)))
-        
-        if score >= self.highscore:
-            new_hi = self.font_small.render("NEW HIGH SCORE!", True, (255, 200, 50))
-            self.screen.blit(new_hi, new_hi.get_rect(center=(SCREEN_WIDTH // 2, py + 170)))
-        
-        hint = self.font_small.render("Press R to Restart  |  ESC for Menu", True, (200, 200, 200))
-        self.screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, py + 230)))
-
-    def handle_pause_menu_click(self, pos):
-        for item, rect in self.pause_menu_rects.items():
-            if rect.collidepoint(pos):
-                return item
-        return None
-    
-    def is_pause_button_clicked(self, pos):
-        return self.pause_btn.collidepoint(pos)
-    
-    def draw_buffs(self, speed_timer, max_speed, x2_timer, max_x2, shield_timer, max_shield, sword_charges, sword_key="T"):
-        """Vẽ thanh thời gian cho các buff đang kích hoạt"""
-        start_x = 20  # Vẽ ở góc trên bên trái màn hình
-        start_y = 20
-        bar_width = 150
-        bar_height = 15
-        spacing = 25  # Khoảng cách giữa các thanh bar
-
-        current_y = start_y
-
-        # 1. Vẽ thanh Buff Tốc Độ (Màu Cyan)
-        if speed_timer > 0:
-            # Tính chiều dài còn lại của thanh bar (tỉ lệ thuận với thời gian)
-            fill_width = int((speed_timer / max_speed) * bar_width)
-            
-            # Vẽ chữ "Speed" nhỏ xíu
-            text = self.font_small.render("Speed", True, (0, 255, 255))
-            self.screen.blit(text, (start_x, current_y - 2))
-            
-            # Vẽ viền ngoài màu xám tối
-            pygame.draw.rect(self.screen, (50, 50, 50), (start_x + 60, current_y, bar_width, bar_height), border_radius=4)
-            # Vẽ thanh bên trong màu xanh 
-            pygame.draw.rect(self.screen, (0, 200, 255), (start_x + 60, current_y, fill_width, bar_height), border_radius=4)
-            
-            current_y += spacing # Đẩy tọa độ Y xuống cho buff tiếp theo
-
-        # 2. Vẽ thanh Buff X2 Vàng (Màu Vàng)
-        if x2_timer > 0:
-            fill_width = int((x2_timer / max_x2) * bar_width)
-            
-            text = self.font_small.render("x2 Gold", True, (255, 215, 0))
-            self.screen.blit(text, (start_x, current_y - 2))
-            
-            pygame.draw.rect(self.screen, (50, 50, 50), (start_x + 60, current_y, bar_width, bar_height), border_radius=4)
-            pygame.draw.rect(self.screen, (255, 215, 0), (start_x + 60, current_y, fill_width, bar_height), border_radius=4)
-            
-            current_y += spacing
-
-        # 3. Vẽ thanh Buff Khiên (Màu Xanh Biển)
-        if shield_timer > 0:
-            fill_width = int((shield_timer / max_shield) * bar_width)
-            
-            text = self.font_small.render("Shield", True, (0, 191, 255))
-            self.screen.blit(text, (start_x, current_y - 2))
-            
-            pygame.draw.rect(self.screen, (50, 50, 50), (start_x + 60, current_y, bar_width, bar_height), border_radius=4)
-            pygame.draw.rect(self.screen, (0, 191, 255), (start_x + 60, current_y, fill_width, bar_height), border_radius=4)
-            
-            current_y += spacing
-
-        # 4. Vẽ Số lần chém Kiếm
         if sword_charges > 0:
-            from src.assets_loader import get_item_sprite
-            sword_sprite = get_item_sprite('sword')
-            
-            if sword_key:
-                text_str = f"x {sword_charges} (press {sword_key} to use)"
-            else:
-                text_str = f"x {sword_charges}"
-                
-            sword_text = self.font_med.render(text_str, True, (255, 100, 100))
-            
-            if sword_sprite:
-                sword_sprite = pygame.transform.scale(sword_sprite, (40, 40))
-                self.screen.blit(sword_sprite, (start_x, current_y - 2))
-                self.screen.blit(sword_text, (start_x + sword_sprite.get_width() + 5, current_y))
-            else:
-                if sword_key:
-                    fallback_str = f"Swords: {sword_charges} (press {sword_key} to use)"
-                else:
-                    fallback_str = f"Swords: {sword_charges}"
-                fallback_text = self.font_med.render(fallback_str, True, (255, 100, 100))
-                self.screen.blit(fallback_text, (start_x, current_y))
-        
+            icon = _get_small_icon("sword", (26, 26))
+            badge_bg = get_overlay_surface(148, 30, (25, 32, 54, 195))
+            screen.blit(badge_bg, (x, y - 4))
+            pygame.draw.rect(screen, (255, 215, 80), (x, y - 4, 148, 30), 2, border_radius=8)
+            if icon is not None:
+                screen.blit(icon, (x + 6, y - 2))
+            st = self.font_tiny.render(f"{t('sword_ready')} x{sword_charges}", True, (255, 235, 130))
+            screen.blit(st, (x + 36, y + 2))
 
+    def draw_milestone_and_toasts(self, screen: pygame.Surface) -> None:
+        if self._milestone_text:
+            txt = self.font_medium.render(self._milestone_text, True, (255, 230, 80))
+            bg = get_overlay_surface(txt.get_width() + 44, 48, (20, 22, 42, 200))
+            bx = self.width // 2 - bg.get_width() // 2
+            by = 86
+            screen.blit(bg, (bx, by))
+            pygame.draw.rect(screen, (255, 215, 70), (bx, by, bg.get_width(), 48), 2, border_radius=12)
+            screen.blit(txt, (self.width // 2 - txt.get_width() // 2, by + 7))
 
+        if self._current_toast is not None:
+            w, h = 410, 74
+            x = self.width // 2 - w // 2
+            y = 18
+            screen.blit(get_overlay_surface(w, h, (18, 28, 48, 235)), (x, y))
+            col = self._current_toast.get("color", (255, 215, 70))
+            pygame.draw.rect(screen, col, (x, y, w, h), 3, border_radius=12)
+            # Huy hiệu tròn
+            pygame.draw.circle(screen, col, (x + 38, y + h // 2), 24)
+            badge = self.font_tiny.render(str(self._current_toast.get("badge", "*")), True, (18, 20, 32))
+            screen.blit(badge, badge.get_rect(center=(x + 38, y + h // 2)))
+            header = self.font_tiny.render(t("ach_banner"), True, col)
+            name = self.font_small.render(str(self._current_toast.get("name", "")), True, (255, 255, 255))
+            screen.blit(header, (x + 74, y + 10))
+            screen.blit(name, (x + 74, y + 34))
 
+    def draw_countdown(self, screen: pygame.Surface, remaining: float) -> None:
+        """Vẽ đếm ngược 3 - 2 - 1 - CHẠY! rõ nét ở giữa màn hình."""
+        screen.blit(get_overlay_surface(self.width, self.height, (10, 12, 24, 115)), (0, 0))
+        if remaining > 1.6:
+            label, col = "3", (255, 110, 90)
+        elif remaining > 0.9:
+            label, col = "2", (255, 200, 70)
+        elif remaining > 0.25:
+            label, col = "1", (100, 225, 120)
+        else:
+            label, col = t("go"), (80, 230, 255)
+        big = get_cached_font("vn", 92, bold=True)
+        shadow = big.render(label, True, (10, 10, 20))
+        txt = big.render(label, True, col)
+        cx, cy = self.width // 2, self.height // 2
+        screen.blit(shadow, shadow.get_rect(center=(cx + 4, cy + 4)))
+        screen.blit(txt, txt.get_rect(center=(cx, cy)))
 
+    def draw_tutorial_overlay(self, screen: pygame.Surface, mouse_pos: Optional[Tuple[int, int]] = None) -> None:
+        """Hướng dẫn nhanh hiển thị 1 lần đầu tiên cho người chơi mới."""
+        screen.blit(get_overlay_surface(self.width, self.height, (10, 14, 28, 205)), (0, 0))
+        card = pygame.Rect(self.width // 2 - 390, self.height // 2 - 210, 780, 430)
+        pygame.draw.rect(screen, (26, 32, 54), card, border_radius=18)
+        pygame.draw.rect(screen, (255, 215, 70), card, 3, border_radius=18)
 
+        title = self.font_medium.render(t("tutorial_title"), True, (255, 215, 70))
+        screen.blit(title, title.get_rect(center=(card.centerx, card.y + 46)))
 
+        lines = [
+            t("info_controls"),
+            t("info_pvp"),
+            "",
+            t("item_coin_desc"),
+            t("item_shield_desc"),
+            t("item_speed_desc"),
+            t("item_x2_desc"),
+            t("item_sword_desc"),
+        ]
+        y = card.y + 92
+        for line in lines:
+            if not line:
+                y += 10
+                continue
+            surf = self.font_tiny.render(line, True, (235, 240, 255))
+            screen.blit(surf, (card.x + 36, y))
+            y += 30
 
+        btn = self.tutorial_btn_rect
+        hov = mouse_pos is not None and btn.collidepoint(mouse_pos)
+        pygame.draw.rect(screen, (60, 195, 110) if hov else (40, 155, 90), btn, border_radius=12)
+        pygame.draw.rect(screen, (255, 255, 255), btn, 2, border_radius=12)
+        bt = self.font.render(t("tutorial_btn"), True, (255, 255, 255))
+        screen.blit(bt, bt.get_rect(center=btn.center))
+
+    def draw_pause_menu(self, screen: pygame.Surface, mouse_pos: Optional[Tuple[int, int]] = None) -> None:
+        """Màn hình Tạm Dừng độ tương phản cao, hỗ trợ cả chuột/chạm và bàn phím."""
+        screen.blit(get_overlay_surface(self.width, self.height, (10, 12, 24, 185)), (0, 0))
+        card = pygame.Rect(self.width // 2 - 210, self.height // 2 - 145, 420, 330)
+        pygame.draw.rect(screen, (26, 32, 54), card, border_radius=18)
+        pygame.draw.rect(screen, (255, 215, 70), card, 3, border_radius=18)
+
+        title = self.font_large.render(t("paused"), True, (255, 220, 90))
+        screen.blit(title, title.get_rect(center=(card.centerx, card.y + 58)))
+
+        labels = [
+            ("resume", t("resume"), (45, 165, 95)),
+            ("restart", t("restart"), (55, 130, 210)),
+            ("menu", t("main_menu"), (175, 65, 75)),
+        ]
+        for key, label, col in labels:
+            rect = self.pause_buttons[key]
+            hov = mouse_pos is not None and rect.collidepoint(mouse_pos)
+            fill = tuple(min(255, c + 30) for c in col) if hov else col
+            pygame.draw.rect(screen, fill, rect, border_radius=12)
+            pygame.draw.rect(screen, (255, 255, 255), rect, 2 if hov else 1, border_radius=12)
+            txt = self.font.render(label, True, (255, 255, 255))
+            screen.blit(txt, txt.get_rect(center=rect.center))
+
+    def hit_test_pause(self, pos: Tuple[int, int]) -> Optional[str]:
+        for key, rect in self.pause_buttons.items():
+            if rect.collidepoint(pos):
+                return key
+        return None
+
+    def draw_game_over(
+        self,
+        screen: pygame.Surface,
+        score: int,
+        highscore: int,
+        is_new_record: bool = False,
+        title_text: Optional[str] = None,
+        title_color: Tuple[int, int, int] = GO_DANGER,
+        stats_rows: Optional[list[Tuple[str, str]]] = None,
+        mouse_pos: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        """Màn hình Kết thúc trận đấu chuyên nghiệp với bảng thống kê & nút bấm rõ ràng."""
+        screen.blit(get_overlay_surface(self.width, self.height, (10, 12, 24, 195)), (0, 0))
+        card = pygame.Rect(self.width // 2 - 260, self.height // 2 - 210, 520, 420)
+        pygame.draw.rect(screen, (24, 30, 50), card, border_radius=18)
+        pygame.draw.rect(screen, (255, 215, 70) if is_new_record else (120, 145, 200), card, 3, border_radius=18)
+
+        header = title_text or t("game_over")
+        t_surf = self.font_medium.render(header, True, title_color)
+        screen.blit(t_surf, t_surf.get_rect(center=(card.centerx, card.y + 48)))
+
+        if is_new_record and score > 0:
+            badge = self.font_small.render(f"★ {t('new_record')} ★", True, GO_RED)
+            screen.blit(badge, badge.get_rect(center=(card.centerx, card.y + 88)))
+
+        rows = stats_rows or [
+            (t("score"), str(int(score))),
+            (t("best"), str(int(max(highscore, score)))),
+        ]
+        y = card.y + 124
+        for label, value in rows:
+            pygame.draw.rect(screen, (34, 42, 68), (card.x + 36, y, card.width - 72, 36), border_radius=8)
+            ls = self.font_small.render(label, True, (205, 215, 235))
+            vs = self.font_small.render(value, True, (255, 225, 110))
+            screen.blit(ls, (card.x + 52, y + 6))
+            screen.blit(vs, (card.right - 52 - vs.get_width(), y + 6))
+            y += 44
+
+        # Nút Chơi lại & Menu chính
+        for key, label, col in [
+            ("restart", f"{t('restart')} (R)", (45, 165, 95)),
+            ("menu", f"{t('main_menu')} (ESC)", (175, 65, 75)),
+        ]:
+            rect = self.gameover_buttons[key]
+            hov = mouse_pos is not None and rect.collidepoint(mouse_pos)
+            fill = tuple(min(255, c + 30) for c in col) if hov else col
+            pygame.draw.rect(screen, fill, rect, border_radius=12)
+            pygame.draw.rect(screen, (255, 255, 255), rect, 2 if hov else 1, border_radius=12)
+            bt = self.font_small.render(label, True, (255, 255, 255))
+            screen.blit(bt, bt.get_rect(center=rect.center))
+
+    def hit_test_gameover(self, pos: Tuple[int, int]) -> Optional[str]:
+        for key, rect in self.gameover_buttons.items():
+            if rect.collidepoint(pos):
+                return key
+        return None

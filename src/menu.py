@@ -1,1011 +1,767 @@
 """
-Menu - Menu chính của game với các lựa chọn
+Menu - Hệ thống giao diện chính hoàn chỉnh của DinoRacer Ultimate:
+- Menu chính, Chọn chế độ chơi đơn, Chọn đối thủ AI, Cửa hàng Skin, Bảng Thành Tựu,
+  Thống kê, Cài đặt đầy đủ (âm lượng Music/SFX, độ khó, ngôn ngữ VI/EN, fullscreen, cảm ứng),
+  Bảng hướng dẫn vật phẩm (bấm nút hoạt động trên cả PC & Mobile) và AI Lab (PC).
+- 100% Offline-First, không dùng font thiếu `arial.ttf`, không cấp phát Surface/Font mỗi frame,
+  hỗ trợ chuột + chạm cảm ứng + bàn phím + async (Pygbag WebAssembly).
 """
-import sys
+from __future__ import annotations
 
-import pygame
-import random
+import asyncio
 import math
-from config.settings import SCREEN_WIDTH, SCREEN_HEIGHT, DIFFICULTY_MULTIPLIERS
-from src.utils import get_cached_font, clear_menu_background_cache
+import random
+import pygame
+from typing import Optional
 
-# Pre-create background gradient surface
-_bg_gradient_surface = None
+import config.settings as gs
+from src.achievements import get_achievements
+from src.assets_loader import get_item_sprite, get_sheet, load_image, play_sound, update_music_volume
+from src.display_manager import get_display_manager, get_virtual_mouse_pos, map_event_pos, present_frame
+from src.i18n import t
+from src.paths import is_web
+from src.storage import get_profile, get_settings
+from src.utils import (
+    clear_menu_background_cache,
+    get_cached_font,
+    get_menu_background,
+    get_overlay_surface,
+)
 
-
-def _get_menu_background():
-    """Cache gradient background cho menu."""
-    global _bg_gradient_surface
-    # Luôn tạo background với kích thước hiện tại của màn hình
-    current_w = pygame.display.get_surface().get_width() if pygame.display.get_surface() else SCREEN_WIDTH
-    current_h = pygame.display.get_surface().get_height() if pygame.display.get_surface() else SCREEN_HEIGHT
-
-    # Nếu kích thước thay đổi, tạo lại background
-    if _bg_gradient_surface is None or _bg_gradient_surface.get_size() != (current_w, current_h):
-        _bg_gradient_surface = pygame.Surface((current_w, current_h))
-
-        # Draw gradient
-        SKY_COLOR_TOP = (60, 30, 70)
-        SKY_COLOR_BOTTOM = (200, 100, 50)
-
-        for y in range(current_h):
-            t = y / current_h
-            r = int(SKY_COLOR_TOP[0] + (SKY_COLOR_BOTTOM[0] - SKY_COLOR_TOP[0]) * t)
-            g = int(SKY_COLOR_TOP[1] + (SKY_COLOR_BOTTOM[1] - SKY_COLOR_TOP[1]) * t)
-            b = int(SKY_COLOR_TOP[2] + (SKY_COLOR_BOTTOM[2] - SKY_COLOR_TOP[2]) * t)
-            pygame.draw.line(_bg_gradient_surface, (r, g, b), (0, y), (current_w, y))
-
-    return _bg_gradient_surface
+# Singleton tương thích với code cũ
+settings = get_settings()
 
 
-def _clear_background_cache():
-    """Xóa cache background để tạo lại với kích thước mới"""
-    global _bg_gradient_surface
-    _bg_gradient_surface = None
+def _clear_background_cache() -> None:
+    clear_menu_background_cache()
 
-
-# --- CẤU HÌNH MÀU SẮC ---
-SKY_COLOR_TOP = (60, 30, 70)
-SKY_COLOR_BOTTOM = (200, 100, 50)
-PARTICLE_COLOR = (220, 180, 100)
-
-TITLE_COLOR = (255, 215, 0)
-TITLE_SHADOW_COLOR = (30, 30, 30)
-
-BTN_NORMAL_COLOR = (80, 50, 90)
-BTN_HOVER_COLOR = (120, 70, 130)
-BTN_TEXT_COLOR = (255, 240, 200)
-BTN_BORDER_HOVER = (255, 215, 0)
-
-# --- CONSTANTS ---
-MENU_MAIN = "main"
-MENU_SETTINGS = "settings"
-MENU_STATS = "stats"
-MENU_TRAIN_AI = "train_ai"
-MENU_SOLO = "solo"  # Submenu cho Solo
-
-class Particle:
-    def __init__(self):
-        self.x = random.randint(0, SCREEN_WIDTH)
-        self.y = random.randint(0, SCREEN_HEIGHT)
-        self.size = random.randint(2, 5)
-        self.speed_x = random.uniform(-0.5, 0.5)
-        self.speed_y = random.uniform(0.2, 0.8)
-        self.alpha = random.randint(50, 150)
-
-    def update(self):
-        self.y += self.speed_y
-        self.x += self.speed_x
-        if self.y > SCREEN_HEIGHT:
-            self.y = -10
-            self.x = random.randint(0, SCREEN_WIDTH)
-
-    def draw(self, screen):
-        s = pygame.Surface((self.size, self.size), pygame.SRCALPHA)
-        pygame.draw.circle(s, (*PARTICLE_COLOR, self.alpha), (self.size//2, self.size//2), self.size//2)
-        screen.blit(s, (self.x, self.y))
-
-class GameSettings:
-    """Lưu trữ cấu hình game"""
-    _instance = None
-    
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._initialized = False
-        return cls._instance
-    
-    def __init__(self):
-        if self._initialized:
-            return
-        self._initialized = True
-        self.load_settings()
-    
-    def load_settings(self):
-        """Load settings từ database hoặc mặc định"""
-        try:
-            from src.database_handler import get_setting
-            self.sound_enabled = get_setting('sound_enabled', 'true') == 'true'
-            self.music_enabled = get_setting('music_enabled', 'true') == 'true'
-            self.data_collection_enabled = get_setting('data_collection_enabled', 'true') == 'true'
-            self.difficulty = get_setting('difficulty', 'normal')
-            self.ai_difficulty = get_setting('ai_difficulty', 'medium')
-            self.skin_dino = get_setting('skin_dino', 'dino')
-            self.two_lane_map_mode = get_setting('two_lane_map_mode', 'same')
-        except Exception:
-            self.sound_enabled = True
-            self.music_enabled = True
-            self.data_collection_enabled = True
-            self.difficulty = 'normal'
-            self.ai_difficulty = 'medium'
-            self.skin_dino = 'dino'
-            self.two_lane_map_mode = 'same'
-    
-    def save_settings(self):
-        """Lưu settings vào database"""
-        try:
-            from src.database_handler import set_setting
-            set_setting('sound_enabled', 'true' if self.sound_enabled else 'false')
-            set_setting('music_enabled', 'true' if self.music_enabled else 'false')
-            set_setting('data_collection_enabled', 'true' if self.data_collection_enabled else 'false')
-            set_setting('difficulty', self.difficulty)
-            set_setting('ai_difficulty', self.ai_difficulty)
-            set_setting('skin_dino', self.skin_dino)
-            set_setting('two_lane_map_mode', self.two_lane_map_mode)
-        except Exception as e:
-            print(f"Error saving settings: {e}")
-    
-    def get_difficulty_multiplier(self):
-        """Lấy multiplier cho độ khó"""
-        return DIFFICULTY_MULTIPLIERS.get(self.difficulty, 1.0)
-
-# Singleton
-settings = GameSettings()
 
 class Menu:
-    def __init__(self, screen):
-        if not pygame.font.get_init(): pygame.font.init()
+    """Điều hướng toàn bộ màn hình menu của DinoRacer Ultimate."""
+
+    STATE_MAIN = "main"
+    STATE_SOLO = "solo"
+    STATE_AI_SELECT = "ai_select"
+    STATE_SHOP = "shop"
+    STATE_ACHIEVEMENTS = "achievements"
+    STATE_STATS = "stats"
+    STATE_SETTINGS = "settings"
+    STATE_INFO = "info"
+    STATE_AI_LAB = "ai_lab"
+
+    def __init__(self, screen: pygame.Surface) -> None:
         self.screen = screen
-        self.current_menu = MENU_MAIN
+        self.clock = pygame.time.Clock()
+        self.dm = get_display_manager()
 
-        # Cache stats to avoid querying database every frame
-        self.cached_stats = None
+        self.font_title = get_cached_font("vn", 58, bold=True)
+        self.font_sub = get_cached_font("vn", 34, bold=True)
+        self.font_btn = get_cached_font("vn", 24, bold=True)
+        self.font_small = get_cached_font("vn", 19)
+        self.font_tiny = get_cached_font("vn", 16)
 
-        # Sử dụng cached fonts thay vì tạo mới
-        available_fonts = pygame.font.get_fonts()
-        title_font_name = 'impact' if 'impact' in available_fonts else 'arial'
-
-        font_path = 'assets/fonts/font_vn.ttf' 
-
-        try:
-            # Ưu tiên load thẳng file font để đảm bảo có tiếng Việt
-            self.font_title = pygame.font.Font(font_path, 80)
-            self.font_item = pygame.font.Font(font_path, 32)
-            self.font_small = pygame.font.Font(font_path, 20)
-            self.font_hint = pygame.font.Font(font_path, 16)
-        except:
-            # Nếu không tìm thấy file, xài tạm font mặc định (như cũ)
-            self.font_title = get_cached_font('impact', 80)
-            self.font_item = get_cached_font('Arial', 32, bold=True)
-            self.font_small = get_cached_font('Arial', 20)
-            self.font_hint = get_cached_font('Arial', 16)
-            print("Chưa tìm thấy file font_vn.ttf trong thư mục assets!")
-
-        # Menu items - Solo now includes Time Attack and Endless
-        self.main_items = ["Solo", "PVE(VS AI)", "PVP(VS PLAYER)", "Stats", "Train AI"]
-        self.settings_items = ["Sound: ON", "Music: ON", "Data Collection: ON", "Difficulty: Normal", "AI Level: Medium", "Back"]
-
+        self.state = self.STATE_MAIN
         self.selected = 0
-        self.btn_width = 350
-        self.btn_height = 55
-        self.btn_gap = 20
+        self.ach_page = 0
+        self.status_msg = ""
+        self.status_timer = 0.0
+        self._anim_time = 0.0
+        self._hover_scales: dict[int, float] = {}
 
-        # Scrolling
-        self.scroll_offset = 0
-        self.max_visible_buttons = 5  # Tăng để hiển thị nhiều button hơn
-        self.is_scrolling = False
-
-        # Animation
-        self.hover_scale = 1.0  # Scale cho button được chọn
-        self.target_hover_scale = 1.0
-        self.hover_animation_speed = 0.15
-
-        self.particles = [Particle() for _ in range(15)]
-
-        self.button_rects = []
-        self._calculate_button_positions()
-        # --- Load Gear Icon ---
-        try:
-            # Nhớ đảm bảo bạn có file gear.png trong thư mục assets
-            self.gear_icon = pygame.image.load('assets/images/gear.png').convert_alpha()
-            self.gear_icon = pygame.transform.scale(self.gear_icon, (100, 100))
-        except:
-            # Cứu cánh: Nếu chưa có file ảnh, tạm vẽ một ô vuông màu xám
-            self.gear_icon = pygame.Surface((100, 100), pygame.SRCALPHA)
-            pygame.draw.circle(self.gear_icon, (200, 200, 200, 150), (50, 50), 50)
-        
-        self.gear_rect = self.gear_icon.get_rect()
-        # KHỞI TẠO NÚT INFO VÀ FONT CHỮ
-        from config.settings import SCREEN_WIDTH
-        self.info_btn_rect = pygame.Rect(SCREEN_WIDTH - 200, 45, 50, 50)
-        
-        try:
-            # Nhớ đảm bảo có file arial.ttf trong assets/fonts/
-            self.font_title = pygame.font.Font('assets/fonts/arial.ttf', 24)
-            self.font_desc = pygame.font.Font('assets/fonts/arial.ttf', 18)
-        except Exception as e:
-            print("LỖI không load được Font:", e)
-            self.font_title = pygame.font.SysFont('tahoma', 24, bold=True)
-            self.font_desc = pygame.font.SysFont('tahoma', 18)
-    def draw_info_panel(self):
-        # 1. Tạo bảng nền mờ
-        panel_w, panel_h = 480, 380
-        panel_x = self.info_btn_rect.x - panel_w + 60 
-        panel_y = self.info_btn_rect.bottom + 10
-        
-        panel = pygame.Surface((panel_w, panel_h), pygame.SRCALPHA)
-        panel.fill((30, 30, 40, 230))
-        self.screen.blit(panel, (panel_x, panel_y))
-        
-        pygame.draw.rect(self.screen, (255, 200, 50), (panel_x, panel_y, panel_w, panel_h), 2, border_radius=8)
-
-        # 2. Tiêu đề
-        title = self.font_title.render("THÔNG TIN VẬT PHẨM", True, (255, 230, 80))
-        self.screen.blit(title, (panel_x + 80, panel_y + 15))
-
-        # 3. Danh sách Item (ĐÃ SỬA ĐƯỜNG DẪN ẢNH)
-        items_data = [
-            {"img": "items/Shield.png", "name": "Khiên (Shield)", "desc": "Bảo vệ bạn khỏi 1 lần va chạm."},
-            {"img": "items/Speed.png", "name": "Tốc độ (Speed)", "desc": "Phóng nhanh, tăng tốc trong 5s."},
-            {"img": "items/x2coin.png", "name": "Nhân đôi (X2)", "desc": "Nhân đôi điểm số nhận được trong 10s."},
-            {"img": "items/Sword.png", "name": "Kiếm (Sword)", "desc": "Nhấn T để chém chướng ngại vật phía trước."}
+        # Hạt nền nhẹ (chỉ tọa độ + bán kính, không cấp phát surface)
+        self._stars = [
+            [random.uniform(0, gs.SCREEN_WIDTH), random.uniform(0, gs.SCREEN_HEIGHT * 0.72), random.uniform(1.5, 3.2), random.uniform(12.0, 32.0)]
+            for _ in range(32)
         ]
 
-        from src.assets_loader import load_image
-        start_y = panel_y + 60
-        image_y_offset = -15
-        for item in items_data:
-            # Load ảnh
-            img = load_image(item["img"], (70, 70))
-            if img:
-                self.screen.blit(img, (panel_x + 10, start_y + image_y_offset))
+        # Nút góc trên phải: Cài đặt & Hướng dẫn
+        self.gear_btn = pygame.Rect(gs.SCREEN_WIDTH - 68, 18, 48, 48)
+        self.info_btn = pygame.Rect(gs.SCREEN_WIDTH - 128, 18, 48, 48)
+        self.gear_icon = load_image("gear.png", (30, 30))
+        self.info_icon = load_image("info.png", (30, 30))
+
+        # Khu vực nút quay lại & phân trang
+        self.back_btn = pygame.Rect(28, 20, 145, 44)
+        self.ach_prev_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 - 170, gs.SCREEN_HEIGHT - 66, 130, 42)
+        self.ach_next_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 + 40, gs.SCREEN_HEIGHT - 66, 130, 42)
+
+        self._button_rects: list[pygame.Rect] = []
+        self._shop_rects: list[pygame.Rect] = []
+
+    def _main_entries(self) -> list[tuple[str, str]]:
+        items = [
+            ("play_solo", "solo"),
+            ("pve_ai", "pve"),
+            ("pvp_local", "pvp"),
+            ("skins_shop", "shop"),
+            ("achievements", "achievements"),
+            ("stats", "stats"),
+        ]
+        if not is_web():
+            items.append(("ai_lab", "ai_lab"))
+            items.append(("quit", "Quit"))
+        return items
+
+    def _solo_entries(self) -> list[tuple[str, str, str]]:
+        return [
+            ("mode_classic", "mode_classic_desc", "Classic"),
+            ("mode_time_attack", "mode_time_attack_desc", "Time Attack"),
+            ("mode_endless", "mode_endless_desc", "Endless"),
+        ]
+
+    def _ai_select_entries(self) -> list[tuple[str, str]]:
+        return [
+            ("ai_neat", "PVE:neat"),
+            ("ai_supervised", "PVE:supervised"),
+            ("ai_hybrid", "PVE:hybrid"),
+        ]
+
+    def _ai_lab_entries(self) -> list[tuple[str, str]]:
+        return [
+            ("neat_training", "NEAT Training"),
+            ("supervised_training", "Supervised Training"),
+        ]
+
+    def _settings_rows(self) -> list[tuple[str, str]]:
+        s = get_settings()
+        rows = [
+            ("music_enabled", f"{t('set_music')}: {t('on') if s.music_enabled else t('off')}"),
+            ("music_volume", f"{t('set_music_vol')}: {int(round(s.music_volume * 100))}%"),
+            ("sound_enabled", f"{t('set_sfx')}: {t('on') if s.sound_enabled else t('off')}"),
+            ("sfx_volume", f"{t('set_sfx_vol')}: {int(round(s.sfx_volume * 100))}%"),
+            ("difficulty", f"{t('set_difficulty')}: {t('diff_' + s.difficulty)}"),
+            ("ai_difficulty", f"{t('set_ai_difficulty')}: {t('diff_' + s.ai_difficulty)}"),
+            ("language", f"{t('set_language')}: {t('lang_' + s.language)}"),
+            ("touch_controls", f"{t('set_touch')}: {t(s.touch_controls)}"),
+        ]
+        if not is_web():
+            rows.append(("fullscreen", f"{t('set_fullscreen')}: {t('on') if self.dm.is_fullscreen else t('off')}"))
+        rows.append(("back", t("back")))
+        return rows
+
+    def _adjust_setting(self, key: str, delta: int) -> None:
+        s = get_settings()
+        if key == "music_enabled":
+            s.music_enabled = not s.music_enabled
+            s.save()
+            update_music_volume()
+        elif key == "music_volume":
+            s.music_volume = round(max(0.0, min(1.0, s.music_volume + 0.1 * delta)), 1)
+            s.save()
+            update_music_volume()
+        elif key == "sound_enabled":
+            s.sound_enabled = not s.sound_enabled
+            s.save()
+        elif key == "sfx_volume":
+            s.sfx_volume = round(max(0.0, min(1.0, s.sfx_volume + 0.1 * delta)), 1)
+            s.save()
+        elif key == "difficulty":
+            opts = ["easy", "normal", "hard"]
+            s.difficulty = opts[(opts.index(s.difficulty) + delta) % len(opts)]
+            s.save()
+        elif key == "ai_difficulty":
+            opts = ["easy", "medium", "hard"]
+            s.ai_difficulty = opts[(opts.index(s.ai_difficulty) + delta) % len(opts)]
+            s.save()
+        elif key == "language":
+            s.language = "en" if s.language == "vi" else "vi"
+            s.save()
+        elif key == "touch_controls":
+            opts = ["auto", "on", "off"]
+            s.touch_controls = opts[(opts.index(s.touch_controls) + delta) % len(opts)]
+            s.save()
+        elif key == "fullscreen":
+            self.dm.toggle_fullscreen()
+        play_sound("menu_click", volume=0.65)
+
+    def _set_state(self, new_state: str) -> None:
+        self.state = new_state
+        self.selected = 0
+        self._hover_scales.clear()
+        self._button_rects = []
+
+    def _show_toast(self, msg: str) -> None:
+        self.status_msg = msg
+        self.status_timer = 2.6
+
+    # ==================== VẼ NỀN & CÁC MÀN HÌNH ====================
+
+    def _draw_background(self, dt: float) -> None:
+        bg = get_menu_background(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT)
+        self.screen.blit(bg, (0, 0))
+
+        for star in self._stars:
+            star[0] -= star[3] * dt
+            if star[0] < -10:
+                star[0] = gs.SCREEN_WIDTH + 10
+                star[1] = random.uniform(20, gs.SCREEN_HEIGHT * 0.7)
+            pygame.draw.circle(self.screen, (255, 235, 195), (int(star[0]), int(star[1])), int(star[2]))
+
+        # Dải mặt đất trang trí + Khủng long đang chạy theo skin đang chọn
+        ground_y = gs.SCREEN_HEIGHT - 84
+        pygame.draw.rect(self.screen, (34, 24, 52), (0, ground_y, gs.SCREEN_WIDTH, 84))
+        pygame.draw.line(self.screen, (255, 195, 85), (0, ground_y), (gs.SCREEN_WIDTH, ground_y), 3)
+
+        skin = get_settings().skin_dino
+        frames = get_sheet(f"{skin}/move.png", 6, 72, 72)
+        if not frames:
+            frames = get_sheet("dino/move.png", 6, 72, 72)
+        if frames:
+            idx = int(self._anim_time * 10) % len(frames)
+            dino_x = int((self._anim_time * 145) % (gs.SCREEN_WIDTH + 140)) - 70
+            self.screen.blit(frames[idx], (dino_x, ground_y - 68))
+
+    def _draw_top_bar(self, mouse_pos: tuple[int, int]) -> None:
+        profile = get_profile()
+        # Hiển thị Xu góc trên trái (hoặc cạnh nút Back)
+        coin_x = 190 if self.state != self.STATE_MAIN else 26
+        coin_bg = get_overlay_surface(168, 42, (16, 20, 38, 190))
+        self.screen.blit(coin_bg, (coin_x, 20))
+        pygame.draw.rect(self.screen, (255, 215, 70), (coin_x, 20, 168, 42), 2, border_radius=10)
+        coin_icon = get_item_sprite("coin")
+        if coin_icon is not None:
+            icon_sm = pygame.transform.smoothscale(coin_icon, (24, 24))
+            self.screen.blit(icon_sm, (coin_x + 10, 29))
+        ct = self.font_small.render(f"{t('coins_label')}: {profile.coins}", True, (255, 225, 100))
+        self.screen.blit(ct, (coin_x + 42, 29))
+
+        # Nút Back ở các màn hình phụ
+        if self.state != self.STATE_MAIN:
+            hov = self.back_btn.collidepoint(mouse_pos)
+            pygame.draw.rect(self.screen, (65, 80, 125) if hov else (38, 46, 76), self.back_btn, border_radius=10)
+            pygame.draw.rect(self.screen, (255, 215, 70) if hov else (175, 190, 225), self.back_btn, 2, border_radius=10)
+            bt = self.font_small.render(f"← {t('back')}", True, (255, 255, 255))
+            self.screen.blit(bt, bt.get_rect(center=self.back_btn.center))
+
+        # Nút Info (?) & Gear (Settings)
+        for rect, icon, fallback_txt in [
+            (self.info_btn, self.info_icon, "?"),
+            (self.gear_btn, self.gear_icon, "*"),
+        ]:
+            hov = rect.collidepoint(mouse_pos)
+            pygame.draw.rect(self.screen, (65, 80, 125) if hov else (34, 42, 72), rect, border_radius=12)
+            pygame.draw.rect(self.screen, (255, 215, 70) if hov else (190, 200, 230), rect, 2, border_radius=12)
+            if icon is not None:
+                self.screen.blit(icon, icon.get_rect(center=rect.center))
             else:
-                # Nếu sai tên ảnh, vẽ vòng tròn tạm để bạn biết mà sửa
-                pygame.draw.circle(self.screen, (255,0,0), (panel_x + 40, start_y + 20+ image_y_offset), 20)
-            
-            # Tên & Mô tả
-            name_text = self.font_title.render(item["name"], True, (255, 200, 100))
-            self.screen.blit(name_text, (panel_x + 70, start_y - 5))
-            
-            desc_text = self.font_desc.render(item["desc"], True, (220, 220, 220))
-            self.screen.blit(desc_text, (panel_x + 70, start_y + 25))
-            image_y_offset = -12
-            start_y += 75
-    def _calculate_button_positions(self):
-        if self.current_menu == MENU_MAIN:
-            items = self.main_items
+                ft = self.font_btn.render(fallback_txt, True, (255, 220, 90))
+                self.screen.blit(ft, ft.get_rect(center=rect.center))
+
+    def _draw_button(self, idx: int, rect: pygame.Rect, label: str, is_selected: bool, accent=(255, 200, 70), sublabel: str = "") -> None:
+        target = 1.04 if is_selected else 1.0
+        cur = self._hover_scales.get(idx, 1.0)
+        cur += (target - cur) * 0.25
+        self._hover_scales[idx] = cur
+
+        w = int(rect.width * cur)
+        h = int(rect.height * cur)
+        draw_rect = pygame.Rect(rect.centerx - w // 2, rect.centery - h // 2, w, h)
+
+        bg_col = (54, 68, 112) if is_selected else (28, 34, 58)
+        border_col = accent if is_selected else (115, 130, 175)
+        pygame.draw.rect(self.screen, bg_col, draw_rect, border_radius=14)
+        pygame.draw.rect(self.screen, border_col, draw_rect, 3 if is_selected else 2, border_radius=14)
+
+        txt = self.font_btn.render(label, True, (255, 235, 130) if is_selected else (240, 244, 255))
+        if sublabel:
+            self.screen.blit(txt, txt.get_rect(center=(draw_rect.centerx, draw_rect.centery - 11)))
+            st = self.font_tiny.render(sublabel, True, (190, 205, 230))
+            self.screen.blit(st, st.get_rect(center=(draw_rect.centerx, draw_rect.centery + 15)))
         else:
-            items = self.settings_items
+            self.screen.blit(txt, txt.get_rect(center=draw_rect.center))
 
-        # Lấy kích thước màn hình hiện tại
-        current_w = self.screen.get_width()
-        current_h = self.screen.get_height()
+    def _draw_main(self, mouse_pos: tuple[int, int]) -> None:
+        # Tiêu đề đổ bóng đẹp
+        title_str = t("app_title")
+        bob = int(math.sin(self._anim_time * 2.5) * 4)
+        sh = self.font_title.render(title_str, True, (18, 10, 28))
+        tt = self.font_title.render(title_str, True, (255, 215, 75))
+        self.screen.blit(sh, sh.get_rect(center=(gs.SCREEN_WIDTH // 2 + 4, 86 + bob)))
+        self.screen.blit(tt, tt.get_rect(center=(gs.SCREEN_WIDTH // 2, 82 + bob)))
 
-        center_x = current_w // 2
+        entries = self._main_entries()
+        # Bố cục 2 cột gọn gàng, không bao giờ tràn màn hình 720px
+        col_w, btn_h = 330, 56
+        gap_x, gap_y = 32, 16
+        left_x = gs.SCREEN_WIDTH // 2 - col_w - gap_x // 2
+        right_x = gs.SCREEN_WIDTH // 2 + gap_x // 2
+        start_y = 164
 
-        # Tính toán scroll nếu có nhiều items hơn max visible
-        total_items = len(items)
-        self.is_scrolling = total_items > self.max_visible_buttons
+        self._button_rects = []
+        for idx, (label_key, action) in enumerate(entries):
+            col = idx % 2
+            row = idx // 2
+            bx = left_x if col == 0 else right_x
+            by = start_y + row * (btn_h + gap_y)
+            rect = pygame.Rect(bx, by, col_w, btn_h)
+            self._button_rects.append(rect)
+            accent = (235, 90, 90) if action == "Quit" else ((90, 225, 130) if idx == 0 else (255, 205, 75))
+            self._draw_button(idx, rect, t(label_key), idx == self.selected, accent=accent)
 
-        # Giới hạn scroll_offset
-        if self.is_scrolling:
-            self.scroll_offset = max(0, min(self.scroll_offset, total_items - self.max_visible_buttons))
-        else:
-            self.scroll_offset = 0
+        hint = self.font_tiny.render(t("menu_hint"), True, (235, 225, 210))
+        self.screen.blit(hint, hint.get_rect(center=(gs.SCREEN_WIDTH // 2, gs.SCREEN_HEIGHT - 28)))
 
-        # Tính số items hiển thị (từ scroll_offset trở đi)
-        visible_items = min(self.max_visible_buttons, total_items - self.scroll_offset)
+    def _draw_solo(self) -> None:
+        title = self.font_sub.render(t("solo_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 92)))
+        entries = self._solo_entries()
+        self._button_rects = []
+        btn_w, btn_h = 620, 82
+        start_y = 175
+        for idx, (lk, dk, _) in enumerate(entries):
+            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 104, btn_w, btn_h)
+            self._button_rects.append(rect)
+            self._draw_button(idx, rect, t(lk), idx == self.selected, sublabel=t(dk))
 
-        # Tính toán vị trí bắt đầu (căn giữa)
-        total_height = visible_items * (self.btn_height + self.btn_gap)
-        start_y = (current_h - total_height) // 2 + 30
+    def _draw_ai_select(self) -> None:
+        title = self.font_sub.render(t("select_ai_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 98)))
+        entries = self._ai_select_entries()
+        self._button_rects = []
+        btn_w, btn_h = 480, 68
+        start_y = 195
+        for idx, (lk, _) in enumerate(entries):
+            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 92, btn_w, btn_h)
+            self._button_rects.append(rect)
+            self._draw_button(idx, rect, t(lk), idx == self.selected)
 
-        self.button_rects = []
-        for i in range(visible_items):
-            item_idx = self.scroll_offset + i
-            if item_idx >= total_items:
-                continue
-            y = start_y + i * (self.btn_height + self.btn_gap)
-            rect = pygame.Rect(0, 0, self.btn_width, self.btn_height)
-            rect.center = (center_x, y)
-            # Lưu index thực sự của item
-            self.button_rects.append((item_idx, rect))
+    def _draw_ai_lab(self) -> None:
+        title = self.font_sub.render(t("ai_lab_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 98)))
+        entries = self._ai_lab_entries()
+        self._button_rects = []
+        btn_w, btn_h = 480, 68
+        start_y = 210
+        for idx, (lk, _) in enumerate(entries):
+            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 95, btn_w, btn_h)
+            self._button_rects.append(rect)
+            self._draw_button(idx, rect, t(lk), idx == self.selected)
 
-    def _ensure_selected_visible(self, total_items):
-        """Đảm bảo item đang chọn luôn nằm trong vùng hiển thị khi menu có scroll."""
-        if total_items <= 0:
-            self.selected = 0
-            self.scroll_offset = 0
-            return
+    def _draw_shop(self, mouse_pos: tuple[int, int]) -> None:
+        title = self.font_sub.render(t("shop_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 86)))
 
-        self.selected = max(0, min(self.selected, total_items - 1))
+        profile = get_profile()
+        cur_skin = get_settings().skin_dino
+        unlocked = profile.unlocked_skins()
 
-        if total_items <= self.max_visible_buttons:
-            self.scroll_offset = 0
-            return
+        card_w, card_h = 300, 360
+        gap = 40
+        total_w = len(gs.SKIN_CATALOG) * card_w + (len(gs.SKIN_CATALOG) - 1) * gap
+        start_x = gs.SCREEN_WIDTH // 2 - total_w // 2
+        y = 152
 
-        max_scroll = total_items - self.max_visible_buttons
-        if self.selected < self.scroll_offset:
-            self.scroll_offset = self.selected
-        elif self.selected >= self.scroll_offset + self.max_visible_buttons:
-            self.scroll_offset = self.selected - self.max_visible_buttons + 1
+        self._shop_rects = []
+        for idx, skin in enumerate(gs.SKIN_CATALOG):
+            cx = start_x + idx * (card_w + gap)
+            card = pygame.Rect(cx, y, card_w, card_h)
+            is_equipped = skin["id"] == cur_skin
+            is_unlocked = skin["id"] in unlocked
+            hov = card.collidepoint(mouse_pos) or idx == self.selected
 
-        self.scroll_offset = max(0, min(self.scroll_offset, max_scroll))
+            pygame.draw.rect(self.screen, (30, 38, 64), card, border_radius=18)
+            border = skin["accent"] if (is_equipped or hov) else (105, 120, 160)
+            pygame.draw.rect(self.screen, border, card, 4 if is_equipped else 2, border_radius=18)
 
-    def draw_background(self):
-        # Sử dụng cached background thay vì vẽ lại mỗi frame
-        self.screen.blit(_get_menu_background(), (0, 0))
+            # Xem trước sprite động của skin
+            frames = get_sheet(f"{skin['id']}/move.png", 6, 124, 124)
+            if frames:
+                f_idx = int(self._anim_time * 8) % len(frames)
+                self.screen.blit(frames[f_idx], frames[f_idx].get_rect(center=(card.centerx, card.y + 125)))
 
-        # Chỉ update và vẽ particles
-        for p in self.particles:
-            p.update()
-            p.draw(self.screen)
+            name_surf = self.font_btn.render(t(skin["name_key"]), True, (255, 255, 255))
+            self.screen.blit(name_surf, name_surf.get_rect(center=(card.centerx, card.y + 225)))
 
-    def draw_title_with_shadow(self, text, y_pos):
-        # Lấy kích thước màn hình hiện tại
-        current_w = self.screen.get_width()
-        
-        # 1. Tạo font chữ siêu to khổng lồ (Size 80)
-        title_font = pygame.font.Font(None, 80)
-        
-        # 2. ĐÃ SỬA: Dùng title_font để vẽ bóng mờ
-        shadow_surf = title_font.render(text, True, TITLE_SHADOW_COLOR)
-        shadow_rect = shadow_surf.get_rect(center=(current_w // 2 + 3, y_pos + 3))
-        self.screen.blit(shadow_surf, shadow_rect)
-        
-        # 3. ĐÃ SỬA: Dùng title_font để vẽ chữ chính
-        main_surf = title_font.render(text, True, TITLE_COLOR)
-        main_rect = main_surf.get_rect(center=(current_w // 2, y_pos))
-        self.screen.blit(main_surf, main_rect)
+            price_str = t("free") if skin["cost"] == 0 else f"{skin['cost']} {t('coins_label')}"
+            p_surf = self.font_small.render(price_str, True, (255, 220, 95))
+            self.screen.blit(p_surf, p_surf.get_rect(center=(card.centerx, card.y + 260)))
 
-    def draw_button(self, text: str, rect: pygame.Rect, is_selected: bool) -> None:
-        """Vẽ button với animation."""
-        # Animation: scale button khi được chọn
-        if is_selected:
-            self.target_hover_scale = 1.08
-        else:
-            self.target_hover_scale = 1.0
-
-        # Lerp scale
-        self.hover_scale += (self.target_hover_scale - self.hover_scale) * self.hover_animation_speed
-
-        # Tính toán rect với scale
-        if abs(self.hover_scale - 1.0) > 0.01:
-            w = int(rect.width * self.hover_scale)
-            h = int(rect.height * self.hover_scale)
-            scaled_rect = pygame.Rect(0, 0, w, h)
-            scaled_rect.center = rect.center
-            draw_rect = scaled_rect
-        else:
-            draw_rect = rect
-
-        bg_color = BTN_HOVER_COLOR if is_selected else BTN_NORMAL_COLOR
-
-        # Vẽ shadow
-        shadow_rect = draw_rect.copy()
-        shadow_rect.x += 3
-        shadow_rect.y += 3
-        pygame.draw.rect(self.screen, (30, 20, 40, 150), shadow_rect, border_radius=12)
-
-        # Vẽ button
-        pygame.draw.rect(self.screen, bg_color, draw_rect, border_radius=12)
-
-        # Vẽ border với hiệu ứng pulse khi selected
-        if is_selected:
-            pulse = abs(math.sin(pygame.time.get_ticks() * 0.005)) * 0.3 + 0.7
-            border_color = tuple(int(c * pulse) for c in BTN_BORDER_HOVER)
-            pygame.draw.rect(self.screen, border_color, draw_rect, 3, border_radius=12)
-        else:
-            pygame.draw.rect(self.screen, (50, 30, 60), draw_rect, 2, border_radius=12)
-
-        # Render text
-        text_surf = self.font_item.render(text, True, BTN_TEXT_COLOR)
-        text_rect = text_surf.get_rect(center=draw_rect.center)
-        self.screen.blit(text_surf, text_rect)
-
-    def _get_screen_dims(self):
-        """Lấy kích thước màn hình hiện tại"""
-        return self.screen.get_width(), self.screen.get_height()
-    
-    def draw_settings_menu(self):
-        self.draw_background()
-        self.draw_title_with_shadow("SETTINGS", 80)
-        #sw, sh = self.screen.get_size()
-        # === THÊM ĐOẠN VẼ MŨI TÊN BACK ===
-        mouse_pos = pygame.mouse.get_pos()
-        self.back_arrow_rect = pygame.Rect(20, 20, 60, 40)
-        
-        # Đổi màu thành Vàng nếu trỏ chuột vào, bình thường màu Xám sáng
-        arrow_color = (255, 215, 0) if self.back_arrow_rect.collidepoint(mouse_pos) else (200, 200, 200)
-        
-        # Vẽ hình mũi tên (toạ độ các đỉnh của đa giác)
-        points = [(20, 40), (40, 25), (40, 35), (70, 35), (70, 45), (40, 45), (40, 55)]
-        pygame.draw.polygon(self.screen, arrow_color, points)
-        # =================================
-        # Danh sách skin có sẵn
-        SKINS = ['dino', 'dino2', 'dino3']
-        skin_label = settings.skin_dino.upper()
-
-        # Cập nhật text
-        self.settings_items = [
-            f"Sound: {'ON' if settings.sound_enabled else 'OFF'}",
-            f"Music: {'ON' if settings.music_enabled else 'OFF'}",
-            f"Data Collection: {'ON' if settings.data_collection_enabled else 'OFF'}",
-            f"Difficulty: {settings.difficulty.capitalize()}",
-            f"AI Level: {settings.ai_difficulty.capitalize()}",
-            f"Skin: {skin_label}",
-            f"2-Lane Map: {settings.two_lane_map_mode.capitalize()}",
-            "Back"
-        ]
-        self._ensure_selected_visible(len(self.settings_items))
-        self._calculate_button_positions()
-
-        sw, sh = self._get_screen_dims()
-        mouse_pos = pygame.mouse.get_pos()
-
-        for button_data in self.button_rects:
-            # Handle tuple (item_idx, rect) or just rect
-            if isinstance(button_data, tuple):
-                item_idx, rect = button_data
+            btn = pygame.Rect(card.x + 35, card.bottom - 68, card_w - 70, 46)
+            self._shop_rects.append(btn)
+            if is_equipped:
+                b_col, b_lbl = (55, 165, 100), t("equipped")
+            elif is_unlocked:
+                b_col, b_lbl = (65, 130, 215), t("select_skin")
             else:
-                rect = button_data
-                item_idx = 0
-            item = self.settings_items[item_idx] if item_idx < len(self.settings_items) else ""
-            is_hovered = rect.collidepoint(mouse_pos)
-            if is_hovered:
-                self.selected = item_idx
-            self.draw_button(item, rect, item_idx == self.selected)
+                b_col, b_lbl = (210, 140, 35), f"{t('buy_skin')} ({skin['cost']})"
+            pygame.draw.rect(self.screen, b_col, btn, border_radius=10)
+            pygame.draw.rect(self.screen, (255, 255, 255), btn, 2 if btn.collidepoint(mouse_pos) else 1, border_radius=10)
+            bt = self.font_small.render(b_lbl, True, (255, 255, 255))
+            self.screen.blit(bt, bt.get_rect(center=btn.center))
 
-        if self.is_scrolling:
-            scroll_hint = self.font_hint.render("Mouse wheel / Up Down để kéo danh sách", True, (220, 220, 220))
-            self.screen.blit(scroll_hint, (sw // 2 - scroll_hint.get_width() // 2, sh - 65))
+    def _draw_achievements(self, mouse_pos: tuple[int, int]) -> None:
+        ach_mgr = get_achievements()
+        all_ach = ach_mgr.get_all_achievements()
+        title_str = f"{t('ach_title')}  ({ach_mgr.get_unlocked_count()} / {ach_mgr.get_total_count()})"
+        title = self.font_sub.render(title_str, True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 82)))
 
-        # Draw instructions
-        hint1 = self.font_hint.render("Left/Right arrows to toggle, Up/Down to select", True, (200, 200, 200))
-        self.screen.blit(hint1, (sw // 2 - hint1.get_width() // 2, sh - 40))
+        per_page = 8
+        total_pages = max(1, (len(all_ach) + per_page - 1) // per_page)
+        self.ach_page = max(0, min(self.ach_page, total_pages - 1))
+        page_items = all_ach[self.ach_page * per_page : (self.ach_page + 1) * per_page]
 
-        pygame.display.flip()
+        card_w, card_h = 540, 100
+        gap_x, gap_y = 32, 16
+        left_x = gs.SCREEN_WIDTH // 2 - card_w - gap_x // 2
+        right_x = gs.SCREEN_WIDTH // 2 + gap_x // 2
+        start_y = 132
 
-    
-    def draw_solo_menu(self):
-        """Submenu cho Solo mode - chọn chế độ chơi"""
-        self.draw_background()
-        self.draw_title_with_shadow("SELECT MODE", 80)
+        for i, item in enumerate(page_items):
+            cx = left_x if i % 2 == 0 else right_x
+            cy = start_y + (i // 2) * (card_h + gap_y)
+            rect = pygame.Rect(cx, cy, card_w, card_h)
+            unlocked = item["unlocked"]
 
-        sw, sh = self._get_screen_dims()
-        desc_lines = [
-            "Chọn chế độ chơi:",
-            "",
-            "Classic: Chơi thường - nhảy qua chướng ngại",
-            "Time Attack: Giới hạn thời gian - ghi điểm cao nhất trong thời gian quy định",
-            "Endless: Chơi vô hạn - chạy đến khi nào thua",
+            pygame.draw.rect(self.screen, (30, 40, 68) if unlocked else (24, 28, 44), rect, border_radius=14)
+            col = item["color"] if unlocked else (85, 90, 115)
+            pygame.draw.rect(self.screen, col, rect, 3 if unlocked else 1, border_radius=14)
+
+            pygame.draw.circle(self.screen, col, (rect.x + 48, rect.centery), 28)
+            bt = self.font_tiny.render(str(item["badge"]), True, (18, 22, 34) if unlocked else (210, 215, 230))
+            self.screen.blit(bt, bt.get_rect(center=(rect.x + 48, rect.centery)))
+
+            nm = self.font_small.render(item["name"], True, (255, 255, 255) if unlocked else (160, 168, 190))
+            ds = self.font_tiny.render(item["description"], True, (205, 218, 240) if unlocked else (120, 126, 148))
+            st_lbl = t("ach_unlocked") if unlocked else t("ach_locked")
+            st_col = (100, 235, 140) if unlocked else (140, 145, 165)
+            st = self.font_tiny.render(st_lbl, True, st_col)
+            self.screen.blit(nm, (rect.x + 92, rect.y + 18))
+            self.screen.blit(ds, (rect.x + 92, rect.y + 48))
+            self.screen.blit(st, (rect.right - st.get_width() - 18, rect.y + 18))
+
+        # Nút chuyển trang
+        for btn, lbl in [(self.ach_prev_btn, "◀"), (self.ach_next_btn, "▶")]:
+            hov = btn.collidepoint(mouse_pos)
+            pygame.draw.rect(self.screen, (65, 80, 125) if hov else (36, 44, 72), btn, border_radius=10)
+            pygame.draw.rect(self.screen, (255, 215, 70) if hov else (160, 175, 210), btn, 2, border_radius=10)
+            tx = self.font_btn.render(lbl, True, (255, 255, 255))
+            self.screen.blit(tx, tx.get_rect(center=btn.center))
+
+        pg = self.font_small.render(f"{self.ach_page + 1} / {total_pages}", True, (240, 240, 255))
+        self.screen.blit(pg, pg.get_rect(center=(gs.SCREEN_WIDTH // 2, gs.SCREEN_HEIGHT - 45)))
+
+    def _draw_stats(self) -> None:
+        title = self.font_sub.render(t("stats_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 86)))
+
+        profile = get_profile()
+        d = profile.data
+        rows = [
+            (t("stat_classic_best"), str(profile.get_highscore("classic"))),
+            (t("stat_endless_best"), str(profile.get_highscore("endless"))),
+            (t("stat_time_best"), str(profile.get_highscore("time_attack"))),
+            (t("stat_ai_best"), str(profile.get_highscore("ai"))),
+            (t("stat_total_games"), str(d.get("total_games", 0))),
+            (t("stat_total_obs"), str(d.get("total_obstacles", 0))),
+            (t("stat_coins"), str(profile.coins)),
+            (t("stat_win_streak"), str(d.get("best_win_streak", 0))),
         ]
-        y = 160
-        for line in desc_lines:
-            s = self.font_small.render(line, True, (200, 200, 200))
-            self.screen.blit(s, (sw // 2 - s.get_width() // 2, y))
-            y += 28
+        card = pygame.Rect(gs.SCREEN_WIDTH // 2 - 360, 134, 720, 470)
+        pygame.draw.rect(self.screen, (26, 32, 54), card, border_radius=18)
+        pygame.draw.rect(self.screen, (255, 205, 80), card, 2, border_radius=18)
 
-        items = ["Classic", "Time Attack", "Endless", "Back"]
-        btn_w, btn_h, gap = 320, 55, 18
-        total_h = len(items) * (btn_h + gap)
-        start_y = sh // 2 + 30
-        self.button_rects = []
-        for i, item in enumerate(items):
-            rect = pygame.Rect(0, 0, btn_w, btn_h)
-            rect.center = (sw // 2, start_y + i * (btn_h + gap))
-            self.button_rects.append(rect)
+        y = card.y + 24
+        for label, val in rows:
+            pygame.draw.rect(self.screen, (36, 44, 74), (card.x + 28, y, card.width - 56, 44), border_radius=10)
+            ls = self.font_small.render(label, True, (220, 228, 245))
+            vs = self.font_btn.render(val, True, (255, 220, 95))
+            self.screen.blit(ls, (card.x + 48, y + 10))
+            self.screen.blit(vs, (card.right - 48 - vs.get_width(), y + 7))
+            y += 53
 
-        mouse_pos = pygame.mouse.get_pos()
-        for i, button_data in enumerate(self.button_rects):
-            rect = button_data if not isinstance(button_data, tuple) else button_data[1]
-            item = items[i] if i < len(items) else ""
-            if rect.collidepoint(mouse_pos):
-                self.selected = i
-            self.draw_button(item, rect, i == self.selected)
+    def _draw_settings(self) -> None:
+        title = self.font_sub.render(t("settings_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 76)))
 
-        pygame.display.flip()
+        rows = self._settings_rows()
+        self._button_rects = []
+        btn_w, btn_h = 560, 44
+        gap = 9
+        start_y = 122
+        for idx, (key, label) in enumerate(rows):
+            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * (btn_h + gap), btn_w, btn_h)
+            self._button_rects.append(rect)
+            accent = (235, 95, 95) if key == "back" else (255, 205, 75)
+            self._draw_button(idx, rect, label, idx == self.selected, accent=accent)
 
-    def draw_train_ai_menu(self):
-        """Submenu chọn loại Training AI"""
-        self.draw_background()
-        self.draw_title_with_shadow("TRAIN AI", 80)
+        hint = self.font_tiny.render(t("settings_hint"), True, (235, 225, 210))
+        self.screen.blit(hint, hint.get_rect(center=(gs.SCREEN_WIDTH // 2, gs.SCREEN_HEIGHT - 24)))
 
-        sw, sh = self._get_screen_dims()
-        desc_lines = [
-            "Chọn phương pháp huấn luyện AI:",
-            "",
-            "NEAT: Thuật toán tiến hóa mạng neural (không cần dữ liệu)",
-            "Supervised: Học từ dữ liệu chơi của người và AI (PVP mode)",
+    def _draw_info(self) -> None:
+        title = self.font_sub.render(t("info_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 86)))
+
+        card = pygame.Rect(gs.SCREEN_WIDTH // 2 - 440, 134, 880, 468)
+        pygame.draw.rect(self.screen, (26, 32, 54), card, border_radius=18)
+        pygame.draw.rect(self.screen, (255, 205, 80), card, 2, border_radius=18)
+
+        ctrl1 = self.font_small.render(t("info_controls"), True, (130, 235, 175))
+        ctrl2 = self.font_small.render(t("info_pvp"), True, (130, 210, 255))
+        self.screen.blit(ctrl1, (card.x + 32, card.y + 24))
+        self.screen.blit(ctrl2, (card.x + 32, card.y + 56))
+        pygame.draw.line(self.screen, (80, 95, 135), (card.x + 28, card.y + 96), (card.right - 28, card.y + 96), 2)
+
+        items_info = [
+            ("coin", t("item_coin_desc")),
+            ("shield", t("item_shield_desc")),
+            ("speed", t("item_speed_desc")),
+            ("x2", t("item_x2_desc")),
+            ("sword", t("item_sword_desc")),
         ]
-        y = 160
-        for line in desc_lines:
-            s = self.font_small.render(line, True, (200, 200, 200))
-            self.screen.blit(s, (sw // 2 - s.get_width() // 2, y))
-            y += 28
+        y = card.y + 118
+        for key, desc in items_info:
+            icon = get_item_sprite(key)
+            if icon is not None:
+                sm = pygame.transform.smoothscale(icon, (44, 44))
+                self.screen.blit(sm, (card.x + 36, y))
+            ds = self.font_small.render(desc, True, (238, 242, 255))
+            self.screen.blit(ds, (card.x + 98, y + 10))
+            y += 66
 
-        items = ["NEAT Training", "Supervised Training", "Back"]
-        btn_w, btn_h, gap = 320, 55, 18
-        total_h = len(items) * (btn_h + gap)
-        start_y = sh // 2 + 30
-        self.button_rects = []
-        for i, item in enumerate(items):
-            rect = pygame.Rect(0, 0, btn_w, btn_h)
-            rect.center = (sw // 2, start_y + i * (btn_h + gap))
-            self.button_rects.append(rect)
+    # ==================== XỬ LÝ TƯƠNG TÁC & VÒNG LẶP ASYNC ====================
 
-        mouse_pos = pygame.mouse.get_pos()
-        for i, button_data in enumerate(self.button_rects):
-            rect = button_data if not isinstance(button_data, tuple) else button_data[1]
-            item = items[i] if i < len(items) else ""
-            if rect.collidepoint(mouse_pos):
-                self.selected = i
-            self.draw_button(item, rect, i == self.selected)
-
-        pygame.display.flip()
-
-    def draw_stats_menu(self):
-        self.draw_background()
-        self.draw_title_with_shadow("STATISTICS", 60)
-
-        # Chỉ fetch khi vào menu
-        if self.cached_stats is None:
-            stats = {}
-            try:
-                from src.database_handler import get_training_data_count, get_connection
-                from src.highscore import load_highscore
-                stats['human_samples'] = get_training_data_count('human')
-                stats['ai_samples']    = get_training_data_count('ai')
-                hs_human, hs_ai = load_highscore()
-                stats['hs_human'] = hs_human
-                stats['hs_ai']    = hs_ai
-                # Lấy data sessions từ DB
-                conn = get_connection()
-                cursor = conn.cursor()
-                cursor.execute("""
-                    SELECT game_mode, COUNT(*) as total, AVG(score) as avg_score, MAX(score) as top_score
-                    FROM game_sessions
-                    GROUP BY game_mode
-                    ORDER BY total DESC
-                """)
-                stats['sessions'] = cursor.fetchall()
-                cursor.execute("SELECT COUNT(*) FROM game_sessions")
-                stats['total_games'] = cursor.fetchone()[0]
-                cursor.close(); conn.close()
-            except Exception as e:
-                stats.setdefault('human_samples', 0)
-                stats.setdefault('ai_samples', 0)
-                stats.setdefault('hs_human', 0)
-                stats.setdefault('hs_ai', 0)
-                stats.setdefault('sessions', [])
-                stats.setdefault('total_games', 0)
-            self.cached_stats = stats
-
-        s = self.cached_stats
-        font_h = self.font_small   # header
-        font_v = self.font_small   # value
-
-        # ── Panel 1: Training Data ──
-        p1x, py, pw, ph = 50, 130, 280, 170
-        panel1 = pygame.Surface((pw, ph), pygame.SRCALPHA)
-        panel1.fill((10, 20, 40, 200))
-        self.screen.blit(panel1, (p1x, py))
-        pygame.draw.rect(self.screen, (100, 150, 255), (p1x, py, pw, ph), 1, border_radius=8)
-
-        h1 = self.font_small.render("📊 TRAINING DATA", True, (150, 200, 255))
-        self.screen.blit(h1, (p1x + 10, py + 8))
-        pygame.draw.line(self.screen, (80, 100, 180), (p1x + 10, py + 30), (p1x + pw - 10, py + 30))
-        rows1 = [
-            ("Human mẫu:", f"{s['human_samples']:,}"),
-            ("AI mẫu:",     f"{s['ai_samples']:,}"),
-            ("Tổng:",       f"{s['human_samples'] + s['ai_samples']:,}"),
-        ]
-        for i, (k, v) in enumerate(rows1):
-            ks = font_h.render(k, True, (180, 180, 200))
-            vs = font_v.render(v, True, (255, 230, 80))
-            self.screen.blit(ks, (p1x + 10, py + 40 + i * 38))
-            self.screen.blit(vs, (p1x + pw - 10 - vs.get_width(), py + 40 + i * 38))
-
-        # ── Panel 2: Highscores ──
-        sw, sh = self._get_screen_dims()
-        p2x = sw // 2 - 130
-        panel2 = pygame.Surface((pw, ph), pygame.SRCALPHA)
-        panel2.fill((10, 30, 20, 200))
-        self.screen.blit(panel2, (p2x, py))
-        pygame.draw.rect(self.screen, (80, 200, 100), (p2x, py, pw, ph), 1, border_radius=8)
-
-        h2 = self.font_small.render("🏆 HIGH SCORES", True, (150, 255, 180))
-        self.screen.blit(h2, (p2x + 10, py + 8))
-        pygame.draw.line(self.screen, (60, 160, 80), (p2x + 10, py + 30), (p2x + pw - 10, py + 30))
-        rows2 = [
-            ("Human:",  f"{s['hs_human']:,}"),
-            ("AI:",     f"{s['hs_ai']:,}"),
-            ("Best:",   f"{max(s['hs_human'], s['hs_ai']):,}"),
-        ]
-        for i, (k, v) in enumerate(rows2):
-            ks = font_h.render(k, True, (180, 200, 180))
-            vs = font_v.render(v, True, (255, 230, 80))
-            self.screen.blit(ks, (p2x + 10, py + 40 + i * 38))
-            self.screen.blit(vs, (p2x + pw - 10 - vs.get_width(), py + 40 + i * 38))
-
-        # ── Panel 3: Sessions ──
-        p3x = sw - pw - 50
-        panel3 = pygame.Surface((pw, ph), pygame.SRCALPHA)
-        panel3.fill((30, 15, 40, 200))
-        self.screen.blit(panel3, (p3x, py))
-        pygame.draw.rect(self.screen, (200, 100, 255), (p3x, py, pw, ph), 1, border_radius=8)
-
-        h3 = self.font_small.render(f"🎮 SESSIONS ({s['total_games']})", True, (210, 160, 255))
-        self.screen.blit(h3, (p3x + 10, py + 8))
-        pygame.draw.line(self.screen, (150, 80, 200), (p3x + 10, py + 30), (p3x + pw - 10, py + 30))
-        sessions = s.get('sessions', [])
-        if sessions:
-            for i, row in enumerate(sessions[:3]):
-                mode_v = str(row[0]).upper()
-                total_v = str(row[1])
-                avg_v = f"{float(row[2]):.1f}"
-                label = font_h.render(f"{mode_v}: {total_v} games  avg {avg_v}", True, (200, 180, 220))
-                self.screen.blit(label, (p3x + 10, py + 40 + i * 38))
+    def _activate_shop_skin(self, idx: int) -> None:
+        if idx < 0 or idx >= len(gs.SKIN_CATALOG):
+            return
+        skin = gs.SKIN_CATALOG[idx]
+        profile = get_profile()
+        s = get_settings()
+        if skin["id"] in profile.unlocked_skins():
+            s.skin_dino = skin["id"]
+            s.save()
+            play_sound("menu_click", volume=0.75)
+            self._show_toast(f"{t(skin['name_key'])}: {t('equipped')}")
+        elif profile.unlock_skin(skin["id"], skin["cost"]):
+            s.skin_dino = skin["id"]
+            s.save()
+            play_sound("achievement", volume=0.8)
+            self._show_toast(f"{t(skin['name_key'])}: {t('equipped')}")
         else:
-            no_data = font_h.render("No data yet", True, (140, 120, 160))
-            self.screen.blit(no_data, (p3x + 10, py + 60))
+            play_sound("hit", volume=0.6)
+            self._show_toast(t("not_enough_coins"))
 
-        # ── Bảng top scores theo mode ──
-        table_y = 325
-        th = self.font_hint.render("── Top Sessions by Mode ──", True, (180, 180, 200))
-        self.screen.blit(th, (sw // 2 - th.get_width() // 2, table_y))
-
-        col_labels = ["Mode", "Games", "Avg Score", "Best"]
-        col_xs = [120, 320, 500, 680]
-        for ci, (lbl, cx) in enumerate(zip(col_labels, col_xs)):
-            ls = self.font_hint.render(lbl, True, (200, 200, 255))
-            self.screen.blit(ls, (cx, table_y + 22))
-
-        for ri, row in enumerate(sessions[:5]):
-            ry = table_y + 44 + ri * 26
-            vals = [str(row[0]), str(row[1]), f"{float(row[2]):.0f}", str(row[3])]
-            bg_col = (25, 25, 45, 180) if ri % 2 == 0 else (35, 35, 60, 180)
-            bg = pygame.Surface((sw - 200, 24), pygame.SRCALPHA)
-            bg.fill(bg_col)
-            self.screen.blit(bg, (100, ry))
-            for ci, (v, cx) in enumerate(zip(vals, col_xs)):
-                c = (255, 230, 80) if ci == 3 else (220, 220, 240)
-                vs = self.font_hint.render(v, True, c)
-                self.screen.blit(vs, (cx, ry + 2))
-
-        # Back button
-        back_rect = pygame.Rect(0, 0, 150, 42)
-        # Back button
-        sw, sh = self._get_screen_dims()
-        back_rect.center = (sw // 2, sh - 30)
-        self.draw_button("← BACK", back_rect, self.selected == 0)
-        self.button_rects = [back_rect]
-
-        pygame.display.flip()
-
-    def draw(self):
-        # Cập nhật vị trí buttons mỗi khi vẽ để thích ứng với kích thước màn hình
-        self._calculate_button_positions()
-
-        self.draw_background()
-
-        if self.current_menu == MENU_SETTINGS:
-            self.draw_settings_menu()
-            return
-        elif self.current_menu == MENU_STATS:
-            self.draw_stats_menu()
-            return
-        elif self.current_menu == MENU_TRAIN_AI:
-            self.draw_train_ai_menu()
-            return
-        elif self.current_menu == MENU_SOLO:
-            self.draw_solo_menu()
-            return
-
-        # Main menu
-        self.draw_title_with_shadow("DINO RACER", 100)
-
-        mouse_pos = pygame.mouse.get_pos()
-        # --- VẼ ICON BÁNH RĂNG ---
-        sw, sh = self._get_screen_dims()
-        self.gear_rect.topright = (sw - 25, 25) # Cách góc phải trên 20px
-        self.screen.blit(self.gear_icon, self.gear_rect)
-        
-        # Vẽ viền sáng lên khi di chuột vào bánh răng
-        if self.gear_rect.collidepoint(mouse_pos):
-            pygame.draw.rect(self.screen, (255, 215, 0), self.gear_rect, 2, border_radius=35)
-        # -------------------------
-        # Vẽ buttons với hỗ trợ scroll
-        for item_idx, rect in self.button_rects:
-            if item_idx < len(self.main_items):
-                item = self.main_items[item_idx]
-                is_hovered = rect.collidepoint(mouse_pos)
-                if is_hovered:
-                    self.selected = item_idx
-                self.draw_button(item, rect, item_idx == self.selected)
-
-        # ==========================================
-        # VẼ NÚT INFO (TỰ VẼ BẰNG LỆNH)
-        # ==========================================
-        pygame.draw.circle(self.screen, (70, 80, 100), self.info_btn_rect.center, 25)
-        pygame.draw.circle(self.screen, (200, 200, 200), self.info_btn_rect.center, 25, 2)
-        
-        font_i = pygame.font.SysFont('Arial', 25, bold=True)
-        text_i = font_i.render("i", True, (255, 255, 255))
-        self.screen.blit(text_i, text_i.get_rect(center=self.info_btn_rect.center))
-
-        # ==========================================
-        # XỬ LÝ HOVER HIỆN BẢNG THÔNG TIN
-        # ==========================================
-        mouse_pos = pygame.mouse.get_pos()
-        if self.info_btn_rect.collidepoint(mouse_pos):
-            # KHI HOVER: Bỏ dòng vẽ nền trắng mờ đi!
-            # Thay bằng lệnh vẽ một cái viền màu Vàng (Gold) đè lên viền xám cũ, độ dày 3px
-            pygame.draw.circle(self.screen, (255, 215, 0), self.info_btn_rect.center, 25, 3)
-            
-            # Sau đó mới gọi hàm vẽ bảng
-            self.draw_info_panel()
-        pygame.display.flip()
-
-    def handle_settings_input(self, event):
-        if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_UP:
-                self.selected = (self.selected - 1) % len(self.settings_items)
-                self._ensure_selected_visible(len(self.settings_items))
-            elif event.key == pygame.K_DOWN:
-                self.selected = (self.selected + 1) % len(self.settings_items)
-                self._ensure_selected_visible(len(self.settings_items))
-            elif event.key == pygame.K_LEFT or event.key == pygame.K_RIGHT:
-                self._toggle_setting(self.selected)
-            elif event.key == pygame.K_RETURN or event.key == pygame.K_ESCAPE:
-                if self.selected == len(self.settings_items) - 1:
-                    self.current_menu = MENU_MAIN
-                    self.selected = 0
-    
-    def _toggle_setting(self, index):
-        toggles = {
-            0: ('sound_enabled', lambda s: not s.sound_enabled),
-            1: ('music_enabled', lambda s: not s.music_enabled),
-            2: ('data_collection_enabled', lambda s: not s.data_collection_enabled),
-        }
-
-        cycles = {
-            3: ('difficulty', ['easy', 'normal', 'hard']),
-            4: ('ai_difficulty', ['easy', 'medium', 'hard']),
-            5: ('skin_dino', ['dino', 'dino2', 'dino3']),
-            6: ('two_lane_map_mode', ['same', 'different']),
-        }
-
-        if index in toggles:
-            key, toggle_func = toggles[index]
-            setattr(settings, key, toggle_func(settings))
-            if key == 'music_enabled':
-                if getattr(settings, 'music_enabled'):
-                    try:
-                        pygame.mixer.music.load("assets/sounds/music_menu.wav")
-                        pygame.mixer.music.set_volume(0.5)
-                        pygame.mixer.music.play(-1)
-                    except: pass
+    def _activate_current(self) -> Optional[str]:
+        if self.state == self.STATE_MAIN:
+            entries = self._main_entries()
+            if 0 <= self.selected < len(entries):
+                act = entries[self.selected][1]
+                play_sound("menu_click", volume=0.7)
+                if act == "solo":
+                    self._set_state(self.STATE_SOLO)
+                elif act == "pve":
+                    self._set_state(self.STATE_AI_SELECT)
+                elif act == "pvp":
+                    return "PVP(VS PLAYER)"
+                elif act == "shop":
+                    self._set_state(self.STATE_SHOP)
+                elif act == "achievements":
+                    self._set_state(self.STATE_ACHIEVEMENTS)
+                elif act == "stats":
+                    self._set_state(self.STATE_STATS)
+                elif act == "ai_lab":
+                    self._set_state(self.STATE_AI_LAB)
+                elif act == "Quit":
+                    return "Quit"
+        elif self.state == self.STATE_SOLO:
+            entries = self._solo_entries()
+            if 0 <= self.selected < len(entries):
+                play_sound("menu_click", volume=0.7)
+                return entries[self.selected][2]
+        elif self.state == self.STATE_AI_SELECT:
+            entries = self._ai_select_entries()
+            if 0 <= self.selected < len(entries):
+                play_sound("menu_click", volume=0.7)
+                return entries[self.selected][1]
+        elif self.state == self.STATE_AI_LAB:
+            entries = self._ai_lab_entries()
+            if 0 <= self.selected < len(entries):
+                play_sound("menu_click", volume=0.7)
+                return entries[self.selected][1]
+        elif self.state == self.STATE_SHOP:
+            self._activate_shop_skin(self.selected)
+        elif self.state == self.STATE_SETTINGS:
+            rows = self._settings_rows()
+            if 0 <= self.selected < len(rows):
+                key = rows[self.selected][0]
+                if key == "back":
+                    play_sound("menu_click", volume=0.7)
+                    self._set_state(self.STATE_MAIN)
                 else:
-                    pygame.mixer.music.stop()
-        elif index in cycles:
-            key, values = cycles[index]
-            current = getattr(settings, key)
-            idx = values.index(current) if current in values else 0
-            next_idx = (idx + 1) % len(values)
-            setattr(settings, key, values[next_idx])
+                    self._adjust_setting(key, +1)
+        return None
 
-        settings.save_settings()
+    async def run(self) -> str:
+        """Chạy vòng lặp menu async và trả về lựa chọn chế độ hoặc 'Quit'."""
+        while True:
+            dt = min(self.clock.tick(gs.FPS) / 1000.0, gs.MAX_DT)
+            self._anim_time += dt
+            if self.status_timer > 0.0:
+                self.status_timer = max(0.0, self.status_timer - dt)
+                if self.status_timer <= 0.0:
+                    self.status_msg = ""
 
-    def run(self):
-        running = True
-        clock = pygame.time.Clock()
-        from src.assets_loader import play_sound
-        self.last_hovered = None
-        while running:
-            old_selected = getattr(self, 'selected', 0)
-            self.draw()
-            clock.tick(60)
-            mouse_pos = pygame.mouse.get_pos()
-            
-            # 1. Mặc định: Lấy vị trí nút trong danh sách đang được chọn
-            current_target = self.selected  
-            
-            # 2. Ghi đè: Nếu chuột nằm trên các Icon đặc biệt
-            if hasattr(self, 'info_btn_rect') and self.info_btn_rect.collidepoint(mouse_pos) and self.current_menu == MENU_MAIN:
-                current_target = "icon_info"
-            elif hasattr(self, 'gear_rect') and self.gear_rect.collidepoint(mouse_pos) and self.current_menu == MENU_MAIN:
-                current_target = "icon_gear"
-            elif hasattr(self, 'back_arrow_rect') and self.back_arrow_rect.collidepoint(mouse_pos) and self.current_menu == MENU_SETTINGS:
-                current_target = "icon_back_arrow"
+            mouse_pos = get_virtual_mouse_pos()
 
-            # 3. Phát tiếng Hover nếu mục tiêu thực sự thay đổi
-            if current_target != self.last_hovered:
-                if self.last_hovered is not None:  # Bỏ qua âm thanh ở khung hình đầu tiên lúc mới mở game
-                    play_sound("menu_hover")
-                self.last_hovered = current_target
+            # Cập nhật hover chỉ 1 lần khi di chuyển sang nút khác
+            prev_sel = self.selected
+            if self.state == self.STATE_SHOP:
+                for i, r in enumerate(self._shop_rects):
+                    if r.collidepoint(mouse_pos):
+                        self.selected = i
+                        break
+            else:
+                for i, r in enumerate(self._button_rects):
+                    if r.collidepoint(mouse_pos):
+                        self.selected = i
+                        break
+            if self.selected != prev_sel:
+                play_sound("menu_hover", volume=0.45)
+
             for event in pygame.event.get():
+                if self.dm.handle_window_event(event):
+                    continue
                 if event.type == pygame.QUIT:
-                    pygame.quit()
-                    sys.exit()
-                if (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1) or \
-                   (event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN):
-                    play_sound("menu_click")
-                if self.current_menu == MENU_SETTINGS:
-                    self.handle_settings_input(event)
-                    # Also handle mouse click in settings
-                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                        mouse_pos = pygame.mouse.get_pos()
-                        # === THÊM ĐOẠN BẮT CLICK MŨI TÊN ===
-                        if hasattr(self, 'back_arrow_rect') and self.back_arrow_rect.collidepoint(mouse_pos):
-                            self.current_menu = MENU_MAIN
-                            self.selected = 0
-                            self._calculate_button_positions()
-                            continue  # Thoát ra Main Menu lập tức
-                        # ===================================
-                        for button_data in self.button_rects:
-                            if isinstance(button_data, tuple):
-                                item_idx, rect = button_data
-                            else:
-                                item_idx, rect = 0, button_data
-                            if rect.collidepoint(mouse_pos):
-                                self.selected = item_idx
-                                if item_idx == len(self.settings_items) - 1:  # Back button
-                                    self.current_menu = MENU_MAIN
-                                    self.selected = 0
-                                else:
-                                    self._toggle_setting(item_idx)
-                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 4:
-                        self.scroll_offset = max(0, self.scroll_offset - 1)
-                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 5:
-                        max_scroll = max(0, len(self.settings_items) - self.max_visible_buttons)
-                        self.scroll_offset = min(max_scroll, self.scroll_offset + 1)
-                    continue
-                
-                if self.current_menu == MENU_STATS:
-                    if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
-                        self.current_menu = MENU_MAIN
-                        self.selected = 0
-                    # Also handle mouse click in stats
-                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                        mouse_pos = pygame.mouse.get_pos()
-                        for button_data in self.button_rects:
-                            rect = button_data if not isinstance(button_data, tuple) else button_data[1]
-                            if rect.collidepoint(mouse_pos):
-                                self.current_menu = MENU_MAIN
-                                self.selected = 0
-                    continue
-
-                if self.current_menu == MENU_TRAIN_AI:
-                    train_items = ["NEAT Training", "Supervised Training", "Back"]
-                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                        mouse_pos = pygame.mouse.get_pos()
-                        for i, button_data in enumerate(self.button_rects):
-                            rect = button_data if not isinstance(button_data, tuple) else button_data[1]
-                            if rect.collidepoint(mouse_pos):
-                                if train_items[i] == "Back":
-                                    self.current_menu = MENU_MAIN
-                                    self.selected = 0
-                                else:
-                                    return train_items[i]
-                    if event.type == pygame.KEYDOWN:
-                        if event.key == pygame.K_ESCAPE:
-                            self.current_menu = MENU_MAIN
-                            self.selected = 0
-                        elif event.key == pygame.K_RETURN:
-                            if self.selected < len(train_items) - 1:
-                                return train_items[self.selected]
-                            else:
-                                self.current_menu = MENU_MAIN
-                                self.selected = 0
-                        elif event.key == pygame.K_UP:
-                            self.selected = (self.selected - 1) % len(train_items)
-                        elif event.key == pygame.K_DOWN:
-                            self.selected = (self.selected + 1) % len(train_items)
-                    continue
-
-                if self.current_menu == MENU_SOLO:
-                    solo_items = ["Classic", "Time Attack", "Endless", "Back"]
-                    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                        mouse_pos = pygame.mouse.get_pos()
-                        for i, button_data in enumerate(self.button_rects):
-                            rect = button_data if not isinstance(button_data, tuple) else button_data[1]
-                            if rect.collidepoint(mouse_pos):
-                                if solo_items[i] == "Back":
-                                    self.current_menu = MENU_MAIN
-                                    self.selected = 0
-                                else:
-                                    return solo_items[i]
-                    if event.type == pygame.KEYDOWN:
-                        if event.key == pygame.K_ESCAPE:
-                            self.current_menu = MENU_MAIN
-                            self.selected = 0
-                        elif event.key == pygame.K_RETURN:
-                            if self.selected < len(solo_items) - 1:
-                                return solo_items[self.selected]
-                            else:
-                                self.current_menu = MENU_MAIN
-                                self.selected = 0
-                        elif event.key == pygame.K_UP:
-                            self.selected = (self.selected - 1) % len(solo_items)
-                        elif event.key == pygame.K_DOWN:
-                            self.selected = (self.selected + 1) % len(solo_items)
-                    continue
-
-                # Main menu handling
-                if event.type == pygame.MOUSEBUTTONDOWN:
-                    if event.button == 1:
-                        mouse_pos = pygame.mouse.get_pos()
-                        # --- KIỂM TRA CLICK BÁNH RĂNG ---
-                        if self.gear_rect.collidepoint(mouse_pos):
-                            self.current_menu = MENU_SETTINGS
-                            self.selected = 0
-                            self._calculate_button_positions()
-                            continue
-                        # --------------------------------
-                        for button_data in self.button_rects:
-                            # Handle both tuple (item_idx, rect) and just rect
-                            if isinstance(button_data, tuple):
-                                item_idx, rect = button_data
-                            else:
-                                rect = button_data
-                                item_idx = self.selected
-                            if rect.collidepoint(mouse_pos):
-                                self.selected = item_idx
-                                choice = self.main_items[item_idx]
-                                if choice == "Settings":
-                                    self.current_menu = MENU_SETTINGS
-                                    self.selected = 0
-                                    self._calculate_button_positions()
-                                elif choice == "Stats":
-                                    self.current_menu = MENU_STATS
-                                    self.selected = 0
-                                    self.cached_stats = None
-                                elif choice == "Train AI":
-                                    self.current_menu = MENU_TRAIN_AI
-                                    self.selected = 0
-                                elif choice == "Solo":
-                                    self.current_menu = MENU_SOLO
-                                    self.selected = 0
-                                else:
-                                    return choice
-                    # Mouse wheel scrolling
-                    elif event.button == 4:  # Scroll up
-                        self.scroll_offset = max(0, self.scroll_offset - 1)
-                        self._calculate_button_positions()
-                    elif event.button == 5:  # Scroll down
-                        self.scroll_offset = min(len(self.main_items) - self.max_visible_buttons,
-                                               self.scroll_offset + 1)
-                        self._calculate_button_positions()
+                    return "Quit"
 
                 if event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_UP:
-                        self.selected = (self.selected - 1) % len(self.main_items)
-                        # Cập nhật scroll_offset để giữ selected visible
-                        if self.is_scrolling:
-                            max_scroll = len(self.main_items) - self.max_visible_buttons
-                            if self.selected < self.scroll_offset:
-                                self.scroll_offset = max(0, self.selected)
-                            elif self.selected >= self.scroll_offset + self.max_visible_buttons:
-                                self.scroll_offset = min(max_scroll, self.selected - self.max_visible_buttons + 2)
-                            self._calculate_button_positions()
-                    elif event.key == pygame.K_DOWN:
-                        self.selected = (self.selected + 1) % len(self.main_items)
-                        # Cập nhật scroll_offset để giữ selected visible
-                        if self.is_scrolling:
-                            max_scroll = len(self.main_items) - self.max_visible_buttons
-                            if self.selected < self.scroll_offset:
-                                self.scroll_offset = max(0, self.selected)
-                            elif self.selected >= self.scroll_offset + self.max_visible_buttons:
-                                self.scroll_offset = min(max_scroll, self.selected - self.max_visible_buttons + 2)
-                            self._calculate_button_positions()
-                    elif event.key == pygame.K_RETURN:
-                        choice = self.main_items[self.selected]
-                        if choice == "Settings":
-                            self.current_menu = MENU_SETTINGS
-                            self.selected = 0
-                            self._calculate_button_positions()
-                        elif choice == "Stats":
-                            self.current_menu = MENU_STATS
-                            self.selected = 0
-                            self.cached_stats = None
-                        elif choice == "Train AI":
-                            self.current_menu = MENU_TRAIN_AI
-                            self.selected = 0
-                        elif choice == "Solo":
-                            self.current_menu = MENU_SOLO
-                            self.selected = 0
-                        else:
-                            return choice
-            if self.selected != old_selected:
-                play_sound("menu_hover")
+                    if event.key == pygame.K_ESCAPE:
+                        if self.state != self.STATE_MAIN:
+                            play_sound("menu_click", volume=0.65)
+                            self._set_state(self.STATE_MAIN)
+                        elif not is_web():
+                            return "Quit"
+                        continue
+
+                    # Điều hướng bàn phím theo từng màn hình
+                    if self.state == self.STATE_ACHIEVEMENTS:
+                        if event.key in (pygame.K_LEFT, pygame.K_a):
+                            self.ach_page = max(0, self.ach_page - 1)
+                            play_sound("menu_hover", volume=0.45)
+                        elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                            self.ach_page += 1
+                            play_sound("menu_hover", volume=0.45)
+                    elif self.state == self.STATE_SHOP:
+                        if event.key in (pygame.K_LEFT, pygame.K_a):
+                            self.selected = (self.selected - 1) % len(gs.SKIN_CATALOG)
+                            play_sound("menu_hover", volume=0.45)
+                        elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                            self.selected = (self.selected + 1) % len(gs.SKIN_CATALOG)
+                            play_sound("menu_hover", volume=0.45)
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            self._activate_shop_skin(self.selected)
+                    elif self.state == self.STATE_SETTINGS:
+                        rows = self._settings_rows()
+                        if event.key in (pygame.K_UP, pygame.K_w):
+                            self.selected = (self.selected - 1) % len(rows)
+                            play_sound("menu_hover", volume=0.45)
+                        elif event.key in (pygame.K_DOWN, pygame.K_s):
+                            self.selected = (self.selected + 1) % len(rows)
+                            play_sound("menu_hover", volume=0.45)
+                        elif event.key in (pygame.K_LEFT, pygame.K_a):
+                            key = rows[self.selected][0]
+                            if key != "back":
+                                self._adjust_setting(key, -1)
+                        elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                            key = rows[self.selected][0]
+                            if key != "back":
+                                self._adjust_setting(key, +1)
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            res = self._activate_current()
+                            if res:
+                                return res
+                    elif self._button_rects:
+                        n = len(self._button_rects)
+                        if event.key in (pygame.K_UP, pygame.K_w):
+                            step = 2 if self.state == self.STATE_MAIN else 1
+                            self.selected = (self.selected - step) % n
+                            play_sound("menu_hover", volume=0.45)
+                        elif event.key in (pygame.K_DOWN, pygame.K_s):
+                            step = 2 if self.state == self.STATE_MAIN else 1
+                            self.selected = (self.selected + step) % n
+                            play_sound("menu_hover", volume=0.45)
+                        elif self.state == self.STATE_MAIN and event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
+                            self.selected = (self.selected ^ 1) if (self.selected ^ 1) < n else self.selected
+                            play_sound("menu_hover", volume=0.45)
+                        elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                            res = self._activate_current()
+                            if res:
+                                return res
+
+                # Click chuột hoặc chạm màn hình
+                click_pos: Optional[tuple[int, int]] = None
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    click_pos = map_event_pos(event.pos)
+                elif event.type == pygame.FINGERDOWN:
+                    click_pos = self.dm.finger_to_virtual(event.x, event.y)
+
+                if click_pos is not None:
+                    if self.gear_btn.collidepoint(click_pos):
+                        play_sound("menu_click", volume=0.7)
+                        self._set_state(self.STATE_MAIN if self.state == self.STATE_SETTINGS else self.STATE_SETTINGS)
+                        continue
+                    if self.info_btn.collidepoint(click_pos):
+                        play_sound("menu_click", volume=0.7)
+                        self._set_state(self.STATE_MAIN if self.state == self.STATE_INFO else self.STATE_INFO)
+                        continue
+                    if self.state != self.STATE_MAIN and self.back_btn.collidepoint(click_pos):
+                        play_sound("menu_click", volume=0.7)
+                        self._set_state(self.STATE_MAIN)
+                        continue
+                    if self.state == self.STATE_ACHIEVEMENTS:
+                        if self.ach_prev_btn.collidepoint(click_pos):
+                            self.ach_page = max(0, self.ach_page - 1)
+                            play_sound("menu_click", volume=0.6)
+                        elif self.ach_next_btn.collidepoint(click_pos):
+                            self.ach_page += 1
+                            play_sound("menu_click", volume=0.6)
+                        continue
+                    if self.state == self.STATE_SHOP:
+                        for i, r in enumerate(self._shop_rects):
+                            if r.collidepoint(click_pos):
+                                self.selected = i
+                                self._activate_shop_skin(i)
+                                break
+                        continue
+                    for i, r in enumerate(self._button_rects):
+                        if r.collidepoint(click_pos):
+                            self.selected = i
+                            res = self._activate_current()
+                            if res:
+                                return res
+                            break
+
+            # Render
+            self._draw_background(dt)
+            if self.state == self.STATE_MAIN:
+                self._draw_main(mouse_pos)
+            elif self.state == self.STATE_SOLO:
+                self._draw_solo()
+            elif self.state == self.STATE_AI_SELECT:
+                self._draw_ai_select()
+            elif self.state == self.STATE_SHOP:
+                self._draw_shop(mouse_pos)
+            elif self.state == self.STATE_ACHIEVEMENTS:
+                self._draw_achievements(mouse_pos)
+            elif self.state == self.STATE_STATS:
+                self._draw_stats()
+            elif self.state == self.STATE_SETTINGS:
+                self._draw_settings()
+            elif self.state == self.STATE_INFO:
+                self._draw_info()
+            elif self.state == self.STATE_AI_LAB:
+                self._draw_ai_lab()
+
+            self._draw_top_bar(mouse_pos)
+
+            if self.status_msg:
+                st_surf = self.font_small.render(self.status_msg, True, (255, 235, 110))
+                bg = get_overlay_surface(st_surf.get_width() + 44, 44, (18, 26, 48, 230))
+                bx = gs.SCREEN_WIDTH // 2 - bg.get_width() // 2
+                by = gs.SCREEN_HEIGHT - 134
+                self.screen.blit(bg, (bx, by))
+                pygame.draw.rect(self.screen, (255, 215, 70), (bx, by, bg.get_width(), 44), 2, border_radius=12)
+                self.screen.blit(st_surf, (gs.SCREEN_WIDTH // 2 - st_surf.get_width() // 2, by + 9))
+
+            present_frame()
+            await asyncio.sleep(0)

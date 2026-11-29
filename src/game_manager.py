@@ -1,1339 +1,1029 @@
 """
-Game Manager - Quản lý vòng lặp game, tính điểm, va chạm
+GameManager - Bộ điều khiển lõi cho tất cả các chế độ chơi DinoRacer Ultimate:
+Classic, Endless, Time Attack, PVE (VS AI) và PVP (2 người cùng máy).
+Chuẩn Delta-Time, Async (tương thích Pygbag WebAssembly), Offline-First storage,
+cảm ứng đa chạm, Pause menu, Achievement toast, Screen shake và không rò rỉ bộ nhớ.
 """
-import pygame
-import random
+from __future__ import annotations
+
+import asyncio
 import math
-import  time
+import random
+import pygame
+from typing import Optional
 
-# Cache cho AI models - tránh load lai nhieu lan
-_AI_CACHE = {
-    'neat': {'net': None, 'config': None, 'label': None},
-    'supervised': {'jump_model': None, 'duck_model': None, 'jump_scaler': None, 'duck_scaler': None, 'label': None},
-    'hybrid': {'ai': None, 'label': None}
-}
-
-def clear_ai_cache():
-    """Xoa cache AI"""
-    global _AI_CACHE
-    _AI_CACHE = {
-        'neat': {'net': None, 'config': None, 'label': None},
-        'supervised': {'jump_model': None, 'duck_model': None, 'jump_scaler': None, 'duck_scaler': None, 'label': None},
-        'hybrid': {'ai': None, 'label': None}
-    }
-
-from config.settings import (
-    MAX_SPEED_TIME, MAX_X2_TIME, SCREEN_WIDTH, SCREEN_HEIGHT, FPS, GROUND_Y,
-    INITIAL_SCORE, SPEED_INCREASE_INTERVAL, SPEED_INCREASE_AMOUNT,
-    MIN_OBSTACLE_SPAWN_DISTANCE, OBSTACLE_SPEED_MIN, OBSTACLE_SPEED_MAX,
-    COLLISION_MARGIN, COIN_HEIGHT, COIN_WIDTH, PLUS_COUNT_SWORD
-)
+import config.settings as gs
+from src.ai_inference import AIOpponent
+from src.assets_loader import play_sound
 from src.dino import Dino
-from src.obstacle import create_obstacle
-from src.items import Coin, Shield, SpeedItem, X2Item, SwordItem
-from src.highscore import load_highscore, save_highscore
-from src.assets_loader import play_sound, load_image, CLOUD_POSITIONS
-from src.achievements import check_achievements
-from src.ui import UILayer
-from src.menu import settings as game_settings
-from src.utils import (
-    get_cached_font, get_gradient_bg, clear_gradient_cache,
-    get_hud_bg_surface, PARTICLE_COLORS, GO_RED, GO_GREEN,
-)
-
-SKY_TOP     = (100, 180, 230)
-SKY_BOT     = (255, 210, 120)
-GROUND_COL  = (160, 120, 60)
-GROUND_LINE = (120, 85, 35)
-CLOUD_COL   = (255, 255, 255)
-TEXT_LIGHT  = (255, 255, 255)
-GO_BORDER   = (255, 200, 50)
+from src.display_manager import get_display_manager, get_virtual_mouse_pos, map_event_pos, present_frame
+from src.i18n import t
+from src.items import Coin, Shield, SpeedItem, SwordItem, X2Item
+from src.lane_game import LANE_HEIGHT, LaneGame
+from src.obstacle import Bird, Cactus, create_obstacle
+from src.storage import get_profile, get_settings
+from src.touch_handler import TouchControlsOverlay
+from src.ui import UILayer, clear_game_cache as _clear_ui_cache
+from src.utils import GO_DANGER, GO_GREEN, GO_RED, PARTICLE_COLORS, get_cached_font, get_overlay_surface
 
 
-# ==================== GLOBAL CACHES ====================
-# Tile cache
-_tile_cache = {}
-
-
-def _get_cached_tile(name, size):
-    """Cache ground tiles."""
-    key = (name, size)
-    if key not in _tile_cache:
-        _tile_cache[key] = load_image(f"tiles/{name}", size)
-    return _tile_cache[key]
-
-
-def clear_game_cache():
-    """Xóa tất cả cache - gọi khi cần reset hoặc thay đổi settings."""
-    global _tile_cache
-    _tile_cache = {}
-    clear_gradient_cache()
+def clear_game_cache() -> None:
+    _clear_ui_cache()
 
 
 class Particle:
-    __slots__ = ('x', 'y', 'vx', 'vy', 'life', 'max_life', 'size', 'color')
+    """Hạt hiệu ứng nhẹ (không cấp phát Surface mỗi frame)."""
+    __slots__ = ("x", "y", "vx", "vy", "color", "life", "max_life", "radius")
 
-    def __init__(self, x, y):
-        angle = random.uniform(0, 2 * math.pi)
-        speed = random.uniform(2, 8)
-        self.x, self.y = x, y
-        self.vx = math.cos(angle) * speed
-        self.vy = math.sin(angle) * speed - random.uniform(1, 4)
-        self.life = random.randint(20, 45)
-        self.max_life = self.life
-        self.size = random.randint(4, 10)
-        self.color = random.choice(PARTICLE_COLORS)
-    
+    def __init__(self, x: float, y: float, color: tuple[int, int, int], speed_scale: float = 1.0, radius: float = 4.5) -> None:
+        self.x = float(x)
+        self.y = float(y)
+        angle = random.uniform(0.0, 2.0 * math.pi)
+        spd = random.uniform(80.0, 260.0) * speed_scale
+        self.vx = math.cos(angle) * spd
+        self.vy = math.sin(angle) * spd - 60.0
+        self.color = color
+        self.max_life = random.uniform(0.28, 0.55)
+        self.life = self.max_life
+        self.radius = radius
 
-    def update(self):
-        self.x += self.vx
-        self.y += self.vy
-        self.vy += 0.3
-        self.life -= 1
+    def update(self, dt: float) -> bool:
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.vy += 420.0 * dt
+        self.life -= dt
+        return self.life > 0.0
 
-    def draw(self, screen):
-        alpha = int(255 * self.life / self.max_life)
-        if alpha <= 0:
-            return
-        r, g, b = self.color
-        # Reuse surface if possible - create small surface only when needed
-        s = pygame.Surface((self.size * 2, self.size * 2), pygame.SRCALPHA)
-        pygame.draw.circle(s, (r, g, b, alpha), (self.size, self.size), self.size)
-        screen.blit(s, (int(self.x) - self.size, int(self.y) - self.size))
+    def draw(self, screen: pygame.Surface) -> None:
+        ratio = max(0.0, self.life / self.max_life)
+        r = max(1, int(self.radius * ratio))
+        pygame.draw.circle(screen, self.color, (int(self.x), int(self.y)), r)
 
 
 class DustParticle:
-    """Bụi khi chạy trên ground - tạo cảm giác chuyển động"""
-    __slots__ = ('x', 'y', 'vx', 'vy', 'life', 'max_life', 'size', 'color')
+    """Hạt bụi chân khi chạy / hạ cánh."""
+    __slots__ = ("x", "y", "vx", "vy", "life", "max_life", "radius")
 
-    def __init__(self, x, y):
-        self.x = x
-        self.y = y
-        # Bay ngược lại so với hướng di chuyển của dino
-        self.vx = random.uniform(-1.5, -0.5)
-        self.vy = random.uniform(-0.5, 0.5)
-        self.life = random.randint(15, 25)
-        self.max_life = self.life
-        self.size = random.randint(2, 5)
-        # Màu bụi - nâu nhạt
-        self.color = (180, 160, 130)
+    def __init__(self, x: float, y: float) -> None:
+        self.x = float(x)
+        self.y = float(y)
+        self.vx = random.uniform(-110.0, -30.0)
+        self.vy = random.uniform(-45.0, -10.0)
+        self.max_life = random.uniform(0.18, 0.34)
+        self.life = self.max_life
+        self.radius = random.uniform(3.0, 6.0)
 
-    def update(self):
-        self.x += self.vx
-        self.y += self.vy
-        self.life -= 1
-        self.size = max(1, self.size - 0.1)
+    def update(self, dt: float) -> bool:
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.life -= dt
+        return self.life > 0.0
 
-    def draw(self, screen):
-        alpha = int(180 * self.life / self.max_life)
-        if alpha <= 0:
-            return
-        r, g, b = self.color
-        s = pygame.Surface((self.size * 2, self.size * 2), pygame.SRCALPHA)
-        pygame.draw.circle(s, (r, g, b, alpha), (self.size, self.size), self.size)
-        screen.blit(s, (int(self.x) - self.size, int(self.y) - self.size))
-
-
-class Cloud:
-    __slots__ = ('x', 'y', 'speed', 'w', 'h')
-
-    def __init__(self, x=None, y=None):
-        self.x = x if x is not None else random.randint(SCREEN_WIDTH, SCREEN_WIDTH + 400)
-        self.y = y if y is not None else random.randint(20, 150)
-        self.speed = random.uniform(0.4, 1.2)
-        self.w = random.randint(90, 160)
-        self.h = random.randint(28, 50)
-
-    def update(self):
-        self.x -= self.speed
-        if self.x < -(self.w + 20):
-            self.x = SCREEN_WIDTH + random.randint(50, 300)
-            self.y = random.randint(20, 150)
-            self.w = random.randint(90, 160)
-            self.h = random.randint(28, 50)
-
-    def draw(self, screen):
-        pygame.draw.ellipse(screen, CLOUD_COL, (self.x, self.y, self.w, self.h))
-        pygame.draw.ellipse(screen, CLOUD_COL,
-                            (self.x + self.w // 5, self.y - self.h // 2,
-                             self.w * 3 // 5, self.h))
-        pygame.draw.ellipse(screen, CLOUD_COL,
-                            (self.x + self.w // 2, self.y - self.h // 3,
-                             self.w // 2, self.h * 4 // 5))
-
-
-# Background cache - sử dụng assets_loader hoặc fallback gradient
-_bg_cache = {}
-
-
-def _get_bg(bg_index):
-    if bg_index not in _bg_cache:
-        img = load_image(f"background/bg{bg_index}.png", (SCREEN_WIDTH, SCREEN_HEIGHT))
-        if img is None:
-            img = get_gradient_bg(SCREEN_WIDTH, SCREEN_HEIGHT, bg_index, SKY_TOP, SKY_BOT)
-        _bg_cache[bg_index] = img
-    return _bg_cache[bg_index]
-
-
-def clear_game_cache():
-    """Xóa tất cả cache - gọi khi cần reset hoặc thay đổi settings."""
-    global _bg_cache, _tile_cache
-    _bg_cache = {}
-    _tile_cache = {}
-    clear_gradient_cache()
+    def draw(self, screen: pygame.Surface) -> None:
+        ratio = max(0.0, self.life / self.max_life)
+        r = max(1, int(self.radius * ratio))
+        pygame.draw.circle(screen, (215, 200, 175), (int(self.x), int(self.y)), r)
 
 
 class GameManager:
-    def __init__(self, screen, is_ai_mode=False):
+    """Quản lý vòng lặp, vật lý, va chạm, vật phẩm, điểm số và UI cho mọi chế độ chơi."""
+
+    def __init__(
+        self,
+        screen: pygame.Surface,
+        is_ai_mode: bool = False,
+        mode: str = "classic",
+        time_limit: Optional[float] = None,
+    ) -> None:
         self.screen = screen
-        self.clock = pygame.time.Clock()
         self.is_ai_mode = is_ai_mode
-        self.highscore_human, self.highscore_ai = load_highscore()
-
-        # Sử dụng cached fonts thay vì tạo mới
-        self.font_hud   = get_cached_font('Arial', 24, bold=True)
-        self.font_large = get_cached_font('impact', 68, bold=True)
-        self.font_med   = get_cached_font('Arial', 30, bold=True)
-        self.font_small = get_cached_font('Arial', 20)
-        self.font_speed = get_cached_font('Arial', 18)
-
-        self.pause_btn = pygame.Rect(SCREEN_WIDTH - 70, 10, 50, 50)
-        self.clouds = [
-            Cloud(random.randint(0, SCREEN_WIDTH), random.randint(20, 150))
-            for _ in range(7)
-        ]
-        self.ground_offset = 0
-        self.bg_offset = 0
-        self.particles = []  # Particles khi chết
-        self.dust_particles = []  # Bụi khi chạy
-        self._dust_spawn_timer = 0  # Timer để spawn bụi
-        self.go_flash_timer = 0
-        self.bg_index = 1
-        self.last_coin_x = 0  # Cache vị trí coin cuối cùng để spawn hợp lý
-        self.last_item_x = 0  # Cache vị trí item cuối cùng để spawn hợp lý
-        self.next_spawn_items_score = 0  # Điểm để spawn item tiếp theo
-
-        # UILayer để vẽ 
-        self.ui = UILayer(screen)
-
-        # Cache dino rect để tránh tạo mới mỗi frame
-        self._dino_rect_cache = None
-
-        # Input smoothing
-        self._jump_pressed = False
-        self._jump_released = True
-        self._last_jump_state = False
-
-        # Bien đếm thời gian buff item
-        self.speed_buff_timer = 0  # Đếm ngược thời gian chạy nhanh
-        self.x2_buff_timer = 0     # Đếm ngược thời gian x2 vàng
-        self.shield_buff_timer = 0 # Đếm ngược thời gian khiên
+        self.mode = mode  # 'classic' | 'endless' | 'time_attack'
+        self.time_limit = time_limit
+        self.clock = pygame.time.Clock()
+        self.dm = get_display_manager()
+        self.ui = UILayer(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT, gs.GROUND_Y)
+        self.touch = TouchControlsOverlay(show_sword=True)
 
         self.reset()
 
-    def reset(self):
-        skin = getattr(game_settings, 'skin_dino', 'dino') if not self.is_ai_mode else 'ai_dino'
-        self.dino = Dino(folder=skin)
-        self.obstacles = []
-        self.items = []
-        self.score = INITIAL_SCORE
-        self.game_speed = OBSTACLE_SPEED_MIN
-        self.last_obstacle_x = 0
-        self.game_over = False
-        self.paused = False
-        self.ground_offset = 0
-        self.bg_offset = 0
-        self.particles = []
-        self.dust_particles = []
-        self._dust_spawn_timer = 0
-        self.go_flash_timer = 0
-        self.bg_index = 1
-        self.ui.bg_index = 1
-        self.next_spawn_items_score = 0
-        self.speed_buff_timer = 0  # Đếm ngược thời gian chạy nhanh
-        self.x2_buff_timer = 0
-        self.shield_buff_timer = 0
+    def reset(self) -> None:
+        settings = get_settings()
+        profile = get_profile()
 
-        # Achievement popup state
-        self.pending_achievements = []
-        self.ach_popup_timer = 0
-        self.ach_popup_item = None
-        self._start_ticks = pygame.time.get_ticks()
+        self.difficulty_mult = settings.get_difficulty_multiplier()
+        skin = "ai_dino" if self.is_ai_mode else settings.skin_dino
+        self.dino = Dino(x=gs.DINO_X, folder=skin, ground_y=gs.GROUND_Y, silent=self.is_ai_mode)
 
-        # Cache giá trị tính toán thường dùng
-        self._half_screen = SCREEN_WIDTH // 2
-        self.game_won = False
+        self.obstacles: list = []
+        self.items: list = []
+        self.particles: list[Particle] = []
+        self.dust_particles: list[DustParticle] = []
 
-    def toggle_pause(self):
-        self.paused = not self.paused
+        self.score: int = gs.INITIAL_SCORE
+        self.highscore: int = profile.get_highscore(self.mode)
+        self.is_new_record: bool = False
+        self.obstacles_dodged: int = 0
+        self.coins_earned: int = 0
+        self.combo_count: int = 0
+        self.combo_multiplier: int = 1
+        self.max_combo: int = 1
+        self._last_milestone: int = 0
 
-    def spawn_obstacle(self):
-        # Lấy khoảng cách mục tiêu, nếu chưa có thì lấy số mặc định là 600
-        target_distance = getattr(self, 'next_spawn_distance', 600)
-        
-        # TÌM XU CỦA ĐỒNG XU CUỐI CÙNG (Nếu có)
-        last_coin_x = max([i.x for i in getattr(self, 'items', [])]) if getattr(self, 'items', []) else 0
-        dist_to_last_coin = (SCREEN_WIDTH + 50) - last_coin_x
+        self.game_speed: float = gs.OBSTACLE_SPEED_MIN * self.difficulty_mult
+        self.game_over: bool = False
+        self.game_won: bool = False
+        self.ended_by_timeout: bool = False
+        self.paused: bool = False
+        self._result_recorded: bool = False
 
-        dist_to_last_item = (SCREEN_WIDTH + 50) - self.last_item_x if getattr(self, 'last_item_x', 0) else float('inf')
-        
-        # KIỂM TRA: Đủ khoảng cách với cây cũ VÀ đủ khoảng cách với đồng xu mới nhất va item mới nhất không (để tránh spawn chồng lên nhau)
-        if (SCREEN_WIDTH - self.last_obstacle_x) > target_distance and dist_to_last_coin > 150 and dist_to_last_item > 150:
-            speed = min(self.game_speed, OBSTACLE_SPEED_MAX)
-            
-            # Khởi tạo chướng ngại vật mới ở tít ngoài mép phải màn hình
-            spawn_x = SCREEN_WIDTH + 50
-            obs = create_obstacle(spawn_x, speed)
-            self.obstacles.append(obs)
-            self.last_obstacle_x = obs.x
-        
-            # Bốc thăm khoảng cách cho cây tiếp theo
-            self.next_spawn_distance = random.randint(500, 1000)
+        # Thời gian còn lại cho Time Attack
+        if self.mode == "time_attack":
+            limit = self.time_limit if self.time_limit is not None else gs.TIME_ATTACK_LIMITS.get(settings.difficulty, 90.0)
+            self.time_remaining: float = float(limit)
+            self.countdown_timer: float = gs.COUNTDOWN_DURATION
+        else:
+            self.time_remaining = 0.0
+            self.countdown_timer = 0.0
 
-    def check_collision(self):
-        # Early exit nếu không có obstacle
-        if not self.obstacles:
-            return False
+        # Tutorial lần đầu chơi
+        self.show_tutorial: bool = (not self.is_ai_mode) and (not settings.tutorial_seen)
 
-        # Tối ưu: lấy rect một lần, tính margin một lần
-        dino_rect = self.dino.get_rect()
-        # Sử dụng margin từ settings
-        margin = COLLISION_MARGIN
-        shrunk = dino_rect.inflate(-margin * 2, -margin * 2)
+        # Spawn tracking (không spawn ngay frame 1)
+        self.next_spawn_distance: float = 520.0
+        self.last_obstacle_x: float = float(gs.SCREEN_WIDTH + 120)
+        self.last_item_x: float = float(gs.SCREEN_WIDTH + 220)
+        self.next_item_distance: float = 480.0
 
-        # Early exit: kiểm tra khoảng cách trước
-        dino_x = dino_rect.x
+        # Buff timers tính bằng giây
+        self.shield_timer: float = 0.0
+        self.speed_timer: float = 0.0
+        self.x2_timer: float = 0.0
+        self.shake_timer: float = 0.0
+        self.flash_timer: float = 0.0
+        self._dust_accum: float = 0.0
+        self._bg_index: int = 1 if self.mode == "classic" else (3 if self.mode == "endless" else 5)
+
+        self.touch.clear_all()
+        self.ui.reset_scroll()
+
+    def _spawn_burst(self, x: float, y: float, colors: list[tuple[int, int, int]], count: int = 16, speed_scale: float = 1.0) -> None:
+        for _ in range(count):
+            self.particles.append(Particle(x, y, random.choice(colors), speed_scale=speed_scale))
+
+    def _spawn_obstacle(self) -> None:
+        rightmost = max((o.x for o in self.obstacles), default=self.last_obstacle_x)
+        if rightmost > gs.SCREEN_WIDTH - self.next_spawn_distance:
+            return
+        obs = create_obstacle(gs.SCREEN_WIDTH + 40, self.game_speed, ground_y=gs.GROUND_Y, silent=self.is_ai_mode)
+        self.obstacles.append(obs)
+        self.last_obstacle_x = obs.x
+        speed_extra = max(0.0, (self.game_speed - gs.OBSTACLE_SPEED_MIN) * 14.0)
+        gap_min = gs.MIN_OBSTACLE_SPAWN_DISTANCE + speed_extra
+        self.next_spawn_distance = random.uniform(gap_min, gap_min + 250.0)
+
+    def _spawn_item(self) -> None:
+        rightmost = max((it.x for it in self.items), default=self.last_item_x)
+        if rightmost > gs.SCREEN_WIDTH - self.next_item_distance:
+            return
+        spawn_x = gs.SCREEN_WIDTH + 60
         for obs in self.obstacles:
-            # Bỏ qua obstacle ở xa
-            if obs.x > dino_x + 100:
-                continue
-                
-            obs_rect = obs.get_rect()
-            if shrunk.colliderect(obs_rect.inflate(-margin, -margin)):
-                # Lấy mask pixel-perfect
-                dino_mask, dx, dy = self.dino.get_mask_info()
-                obs_mask, ox, oy = obs.get_mask_info()
-                
-                is_collide = True
-                if dino_mask and obs_mask:
-                    offset = (int(ox - dx), int(oy - dy))
-                    if not dino_mask.overlap(obs_mask, offset):
-                        is_collide = False
-                
-                if is_collide:
-                    if self.dino.has_shield:
-                        # Nếu có khiên: Làm vỡ khiên và tha mạng!
-                        self.dino.has_shield = False
-                        self.shield_buff_timer = 0
-                        
-                        # QUAN TRỌNG: Bạn phải xóa luôn chướng ngại vật đó đi 
-                        self.obstacles.remove(obs) 
-                        play_sound("shield_broken")
-                    else:
-                        # Không có khiên -> Chết như bình thường
-                        self.game_over = True
+            if abs(obs.x - spawn_x) < 110:
+                return
+        roll = random.random()
+        if roll < 0.55:
+            it = Coin(spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
+        elif roll < 0.70:
+            it = Shield(spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
+        elif roll < 0.82:
+            it = SpeedItem(spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
+        elif roll < 0.92:
+            it = X2Item(spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
+        else:
+            it = SwordItem(spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
+        self.items.append(it)
+        self.last_item_x = spawn_x
+        self.next_item_distance = random.uniform(380.0, 720.0)
+
+    def try_sword_slash(self) -> bool:
+        """Kích hoạt chém kiếm (chỉ tốn lượt kiếm khi có kiếm; chém trúng phá hủy vật cản)."""
+        if self.game_over or self.game_won or self.paused or self.dino.sword_charges <= 0:
+            return False
+        self.dino.sword_charges -= 1
+        self.dino.start_sword_slash()
+        play_sound("sword_slash", volume=0.85)
+
+        dino_left = self.dino.x
+        dino_right = self.dino.x + self.dino.width
+        destroyed = []
+        for obs in self.obstacles:
+            if (obs.x + obs.width) > dino_left and (obs.x - dino_right) < gs.SWORD_HIT_RANGE:
+                destroyed.append(obs)
+        if destroyed:
+            for obs in destroyed:
+                self._spawn_burst(obs.x + obs.width * 0.5, obs.y + obs.height * 0.5, [(255, 220, 90), (255, 140, 50), (255, 255, 255)], count=14)
+                self.obstacles.remove(obs)
+                self.obstacles_dodged += 1
+                self._add_score(2)
+            self.shake_timer = 0.16
+            return True
         return False
 
-    def sword_slash(self):
-        """Kích hoạt chém kiếm và phá chướng ngại vật ở tầm gần phía trước dino."""
-        if self.dino.sword_charges <= 0:
+    def _add_score(self, points: int) -> None:
+        self.score += int(points)
+        # Kiểm tra cột mốc điểm (50, 100, 150, ...)
+        milestone = (self.score // gs.MILESTONE_STEP) * gs.MILESTONE_STEP
+        if milestone > self._last_milestone and milestone > 0:
+            self._last_milestone = milestone
+            self.ui.trigger_milestone(milestone)
+            play_sound("score", volume=0.65)
+
+    def check_items(self) -> None:
+        dino_rect = self.dino.get_rect()
+        for it in list(self.items):
+            if not dino_rect.colliderect(it.get_rect()):
+                continue
+            mult = 2 if self.x2_timer > 0.0 else 1
+            if isinstance(it, Coin):
+                self._add_score(it.bonus_points * mult)
+                self.coins_earned += 1 * mult
+                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(255, 215, 0), (255, 245, 140)], count=8, speed_scale=0.6)
+                play_sound("coin", volume=0.7)
+            elif isinstance(it, Shield):
+                self.dino.has_shield = True
+                self.shield_timer = gs.SHIELD_BUFF_DURATION
+                self._add_score(it.bonus_points)
+                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(70, 210, 255), (200, 245, 255)], count=12, speed_scale=0.7)
+                play_sound("item_pickup", volume=0.8)
+            elif isinstance(it, SpeedItem):
+                self.speed_timer = gs.SPEED_BUFF_DURATION
+                self._add_score(it.bonus_points)
+                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(255, 120, 40), (255, 220, 80)], count=12, speed_scale=0.7)
+                play_sound("item_pickup", volume=0.8)
+            elif isinstance(it, X2Item):
+                self.x2_timer = gs.X2_BUFF_DURATION
+                self._add_score(it.bonus_points)
+                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(185, 95, 255), (240, 175, 255)], count=12, speed_scale=0.7)
+                play_sound("item_pickup", volume=0.8)
+            elif isinstance(it, SwordItem):
+                self.dino.sword_charges += gs.PLUS_COUNT_SWORD
+                self._add_score(it.bonus_points)
+                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(220, 230, 250), (255, 215, 90)], count=12, speed_scale=0.7)
+                play_sound("item_pickup", volume=0.8)
+            self.items.remove(it)
+
+    def check_collision(self) -> bool:
+        """
+        Kiểm tra va chạm pixel-perfect (có cache mask).
+        SỬA LỖI P0: trả về True khi va chạm chí mạng (và không xóa list khi đang duyệt).
+        """
+        if self.dino.invuln_timer > 0.0:
             return False
 
-        from src.obstacle import Bird
+        dino_rect = self.dino.get_rect()
+        dino_mask, dx, dy = self.dino.get_mask_info()
 
-        self.dino.start_sword_slash()
-        dino_right = self.dino.get_rect().right
-        dino_y = self.dino.y
-        for obs in self.obstacles:
-            if isinstance(obs, Bird) and (dino_y - obs.y) > 50:
+        for obs in list(self.obstacles):
+            if not dino_rect.colliderect(obs.get_rect()):
                 continue
-            if 0 < (obs.x - dino_right) < 150:
-                self.obstacles.remove(obs)
-                self.dino.sword_charges -= 1
-                play_sound("sword_slash")
+            hit = True
+            obs_mask, ox, oy = obs.get_mask_info()
+            if dino_mask is not None and obs_mask is not None:
+                hit = dino_mask.overlap(obs_mask, (ox - dx, oy - dy)) is not None
+            if hit:
+                if self.dino.has_shield:
+                    self.dino.trigger_shield_break()
+                    self.shield_timer = 0.0
+                    self._spawn_burst(obs.x + obs.width * 0.5, obs.y + obs.height * 0.5, [(90, 225, 255), (255, 255, 255)], count=18)
+                    self.obstacles.remove(obs)
+                    self.shake_timer = 0.22
+                    return False
+                self.game_over = True
                 return True
         return False
 
-    def _create_lane_random_states(self, same_map=True):
-        """Tạo state random riêng cho 2 lane, có thể giống nhau hoặc khác nhau."""
-        base_seed = int(time.time() * 1000000)
-        lane1_rng = random.Random(base_seed)
-        lane1_state = lane1_rng.getstate()
+    def _finalize_run(self, won: bool = False, timeout: bool = False) -> None:
+        """Lưu toàn bộ kỷ lục, xu, thống kê và kiểm tra mở khóa thành tựu đúng 1 lần."""
+        if self._result_recorded:
+            return
+        self._result_recorded = True
+        self.game_won = won
+        self.ended_by_timeout = timeout
 
-        if same_map:
-            lane2_state = lane1_state
+        if won:
+            play_sound("victory", volume=0.85)
+            self._spawn_burst(self.dino.x + 40, self.dino.y + 30, [(255, 215, 0), (100, 255, 140), (80, 210, 255)], count=32, speed_scale=1.3)
+        elif timeout:
+            play_sound("score", volume=0.8)
         else:
-            lane2_rng = random.Random(base_seed + 1)
-            lane2_state = lane2_rng.getstate()
+            self.shake_timer = 0.30
+            self.flash_timer = gs.GAME_OVER_FLASH_DURATION
+            play_sound("hit", volume=0.75)
+            play_sound("gameover", volume=0.85)
+            self._spawn_burst(self.dino.x + self.dino.width * 0.5, self.dino.y + self.dino.height * 0.5, PARTICLE_COLORS, count=26, speed_scale=1.1)
 
-        return lane1_state, lane2_state
+        if not self.is_ai_mode:
+            is_new, newly = get_profile().record_game_result(
+                mode=self.mode,
+                score=self.score,
+                obstacles_dodged=self.obstacles_dodged,
+                coins_earned=self.coins_earned,
+            )
+            self.is_new_record = is_new
+            self.highscore = get_profile().get_highscore(self.mode)
+            if newly:
+                self.ui.queue_achievements(newly)
 
-    def _create_lane_with_random_state(self, lane_state, *args, **kwargs):
-        """Khởi tạo lane với random state cố định để đồng bộ map."""
-        from src.lane_game import LaneGame
+    def update(self, action=None, jump_held: bool = False, dt: float = 1.0 / 60.0) -> None:
+        """Cập nhật 1 bước mô phỏng chuẩn Delta-Time."""
+        dt = max(0.0, min(dt, gs.MAX_DT))
 
-        previous_state = random.getstate()
-        random.setstate(lane_state)
-        lane = LaneGame(*args, **kwargs)
-        updated_state = random.getstate()
-        random.setstate(previous_state)
-        return lane, updated_state
+        # Cập nhật hiệu ứng hạt & UI toast kể cả khi vừa thua/thắng
+        self.particles = [p for p in self.particles if p.update(dt)]
+        self.dust_particles = [p for p in self.dust_particles if p.update(dt)]
+        if self.shake_timer > 0.0:
+            self.shake_timer = max(0.0, self.shake_timer - dt)
+        if self.flash_timer > 0.0:
+            self.flash_timer = max(0.0, self.flash_timer - dt)
 
-    def _update_lane_with_random_state(self, lane, lane_state, *args, **kwargs):
-        """Update lane với random state riêng, tránh 2 lane ảnh hưởng nhau."""
-        previous_state = random.getstate()
-        random.setstate(lane_state)
-        lane.update(*args, **kwargs)
-        updated_state = random.getstate()
-        random.setstate(previous_state)
-        return updated_state
-
-    def update(self, action=None, speed_mult=1.0, jump_held=False):
-        """
-        Cập nhật game state.
-        action    : None (human), hoặc (jump, duck, nothing) từ AI
-        speed_mult: hệ số tốc độ obstacle (A=0.5, bình thường=1.0, D=1.5)
-        jump_held : True nếu phím nhảy đang được giữ (variable jump height)
-        """
-        if self.paused:
-            return
-        if getattr(self, 'game_won', False):
+        if self.paused or self.show_tutorial:
             return
 
-        if self.game_over:
-            self.particles = [p for p in self.particles if p.life > 0]
-            for p in self.particles:
-                p.update()
-            self.go_flash_timer += 1
+        if self.countdown_timer > 0.0:
+            self.countdown_timer = max(0.0, self.countdown_timer - dt)
             return
-        
-        # Cập nhật thời gian buff
-        if self.speed_buff_timer > 0:
-            self.speed_buff_timer -= 1
-        if self.x2_buff_timer > 0:
-            self.x2_buff_timer -= 1
-        if getattr(self, 'shield_buff_timer', 0) > 0:
-            self.shield_buff_timer -= 1
-            if self.shield_buff_timer == 0:
-                self.dino.has_shield = False
 
-        # Tính tốc độ chạy của ván game hiện tại
-        # Nếu đang có buff tốc độ, cho mọi thứ trôi nhanh gấp rưỡi (1.1)
-        current_speed_multiplier = 1.1 if self.speed_buff_timer > 0 else 1.0
+        if self.game_over or self.game_won:
+            self.ui.update(0.0, dt=dt)
+            return
 
-        # Khi update chướng ngại vật, nền, item, nhớ nhân với hệ số này
-        actual_speed = self.game_speed * current_speed_multiplier
+        # Time Attack countdown
+        if self.mode == "time_attack":
+            self.time_remaining = max(0.0, self.time_remaining - dt)
+            if self.time_remaining <= 0.0:
+                self.game_over = True
+                self._finalize_run(won=False, timeout=True)
+                return
 
-        # Xử lý input AI
+        # Xử lý action AI (nếu là AI mode)
         if action is not None:
-            jump, duck = action[0], action[1] if len(action) > 1 else (0, 0)
-            if jump > 0.5:
+            j = action[0] if len(action) > 0 else 0
+            d = action[1] if len(action) > 1 else 0
+            if j > 0.5:
                 self.dino.jump()
-            self.dino.duck(duck > 0.5)
+                self.dino.jump_release()
+            self.dino.set_duck(d > 0.5)
 
-        self.dino.update(jump_held=jump_held)
+        # Cập nhật buff timers
+        if self.shield_timer > 0.0:
+            self.shield_timer = max(0.0, self.shield_timer - dt)
+            if self.shield_timer <= 0.0:
+                self.dino.has_shield = False
+        if self.speed_timer > 0.0:
+            self.speed_timer = max(0.0, self.speed_timer - dt)
+        if self.x2_timer > 0.0:
+            self.x2_timer = max(0.0, self.x2_timer - dt)
 
-        # Spawn dust particles khi đang chạy trên ground
-        if not self.game_over and not self.paused:
-            if self.dino.is_on_ground and not self.dino.is_jumping:
-                self._dust_spawn_timer += 1
-                # Spawn bụi mỗi 3-5 frames tùy tốc độ
-                spawn_rate = max(3, 8 - int(self.game_speed / 3))
-                if self._dust_spawn_timer >= spawn_rate:
-                    self._dust_spawn_timer = 0
-                    # Spawn bụi ở vị trí chân dino
-                    dino_rect = self.dino.get_rect()
-                    for _ in range(2):  # Spawn 2 particles mỗi lần
-                        dust = DustParticle(
-                            dino_rect.right - 5,
-                            dino_rect.bottom - 2
-                        )
-                        self.dust_particles.append(dust)
+        # Tốc độ tăng dần theo điểm và độ khó
+        max_spd = gs.OBSTACLE_SPEED_MAX * (1.2 if self.mode == "endless" else 1.0) * self.difficulty_mult
+        base_speed = min(
+            (gs.OBSTACLE_SPEED_MIN + (self.score // gs.SPEED_INCREASE_INTERVAL) * gs.SPEED_INCREASE_AMOUNT)
+            * self.difficulty_mult,
+            max_spd,
+        )
+        self.game_speed = base_speed * (1.45 if self.speed_timer > 0.0 else 1.0)
 
-        # Update dust particles
-        self.dust_particles = [p for p in self.dust_particles if p.life > 0]
-        for p in self.dust_particles:
-            p.update()
+        # Cập nhật Dino & bụi chân
+        self.dino.update(jump_held=jump_held, dt=dt)
+        if self.dino.just_landed:
+            for _ in range(5):
+                self.dust_particles.append(DustParticle(self.dino.x + 28, self.dino.ground_y - 4))
+        elif self.dino.is_on_ground:
+            self._dust_accum += dt
+            if self._dust_accum >= 0.09:
+                self._dust_accum = 0.0
+                self.dust_particles.append(DustParticle(self.dino.x + 18, self.dino.ground_y - 4))
 
-        self.spawn_obstacle()
+        # Cập nhật chướng ngại vật & vật phẩm
+        step = dt * gs.REF_FPS
+        self.last_obstacle_x -= self.game_speed * step
+        self.last_item_x -= self.game_speed * step
+        self._spawn_obstacle()
+        self._spawn_item()
 
-        # self.ground_offset = (self.ground_offset + self.game_speed * speed_mult) % 64
-        # self.bg_offset = (self.bg_offset + self.game_speed * speed_mult * 0.05) % SCREEN_WIDTH
-        self.ground_offset = (self.ground_offset + actual_speed) % 64
-        self.bg_offset = (self.bg_offset + actual_speed * 0.05) % SCREEN_WIDTH  
-
-        prev_score = self.score
         for obs in self.obstacles:
-            old_x = obs.x
-            # Tốc độ thực tế = tốc độ cơ bản của obs * hệ số của human/AI (speed_mult) * buff tốc độ
-            obs_actual_speed = obs.speed * speed_mult * current_speed_multiplier 
-            obs.x = old_x - obs_actual_speed
-            if obs.x < self.dino.x and not obs.passed:
+            obs.speed = self.game_speed
+            obs.update(dt=dt)
+            if not obs.passed and (obs.x + obs.width) < self.dino.x:
                 obs.passed = True
-                self.score += 1
-        if self.score // 100 > prev_score // 100 and self.score > 0:
-            play_sound("score")
+                self.obstacles_dodged += 1
+                self.combo_count += 1
+                new_mult = min(gs.COMBO_MAX_MULTIPLIER, 1 + (self.combo_count // gs.COMBO_OBSTACLES_PER_LEVEL))
+                if new_mult > self.combo_multiplier:
+                    self.combo_multiplier = new_mult
+                    self.max_combo = max(self.max_combo, new_mult)
+                    play_sound("combo", volume=0.75)
+                self._add_score(1 * self.combo_multiplier)
 
         self.obstacles = [o for o in self.obstacles if not o.is_off_screen()]
-        if self.obstacles:
-            self.last_obstacle_x = max(o.x for o in self.obstacles)
 
-        self.game_speed = OBSTACLE_SPEED_MIN + (self.score // SPEED_INCREASE_INTERVAL) * SPEED_INCREASE_AMOUNT
-        self.game_speed = min(self.game_speed, OBSTACLE_SPEED_MAX)
-        self.bg_index = min(1 + self.score // 200, 5)
-        self.ui.bg_index = self.bg_index
+        for it in self.items:
+            it.speed = self.game_speed
+            it.update(dt=dt)
+        self.items = [it for it in self.items if not it.is_off_screen()]
 
-        # 1. Sinh ra Coin ngẫu nhiên nếu đủ điều kiện
-        start_coin_x = SCREEN_WIDTH + 50
-        dist_to_last_obs = start_coin_x - self.last_obstacle_x
+        self.ui.update(self.game_speed, dt=dt)
+        self.check_items()
 
-        expected_next_obs_x = self.last_obstacle_x + getattr(self, 'next_spawn_distance', 500)
-        dist_to_next_obs = expected_next_obs_x - start_coin_x
-
-        self.last_coin_x = max(i.x for i in self.items) if self.items else 0
-        dist_to_last_coin = start_coin_x - self.last_coin_x
-
-        if (len(self.items) < 5 and random.random() < 0.03 and 
-            dist_to_last_obs > 250 and 
-            dist_to_next_obs > 250 and 
-            dist_to_last_coin > 350):
-                count_coins = random.randint(1, 4)
-                for i in range(count_coins):
-                    if len(self.items) < 5 :
-                        coin_x = start_coin_x + i * 50
-                        coin_speed = self.game_speed
-                        self.items.append(Coin(coin_x, coin_speed))
-
-        # 2. Cập nhật và kiểm tra ăn Item
-        dino_rect = self.dino.get_rect()
-        for item in self.items:    
-            old_x = item.x
-            item.update()
-            # Áp dụng buff tốc độ cho item
-            item_actual_speed = item.speed * speed_mult * current_speed_multiplier
-            item.x = old_x - item_actual_speed  
-           
-            if dino_rect.colliderect(item.get_rect()) and not item.is_collected:
-                item.is_collected = True
-                
-                if isinstance(item, Coin):
-                    play_sound("coin")
-                else:
-                    play_sound("item_pickup")
-                
-                if isinstance(item, Shield):
-                    self.dino.has_shield = True
-                    from config.settings import MAX_SHIELD_TIME
-                    self.shield_buff_timer = MAX_SHIELD_TIME
-                    
-                elif isinstance(item, SpeedItem):
-                    self.speed_buff_timer = MAX_SPEED_TIME # Ví dụ game chạy 60 FPS -> 300 frame = 5 giây
-                    
-                elif isinstance(item, X2Item):
-                    self.x2_buff_timer = MAX_X2_TIME # x2 vàng trong 10 giây
-                    
-                elif isinstance(item, SwordItem):
-                    self.dino.sword_charges += PLUS_COUNT_SWORD # Cho phép chém 2 lần
-                    
-                else: # Mặc định là Coin
-                    # Nếu đang có buff x2 thì nhân đôi điểm, không thì nhân 1
-                    multiplier = 2 if self.x2_buff_timer > 0 else 1
-                    self.score += getattr(item, 'bonus_points', 10) * multiplier
-
-        # 3. Lọc bỏ các Coin đã bay ra khỏi màn hình hoặc ĐÃ BỊ ĂN
-        self.items = [i for i in self.items if not i.is_off_screen() and not i.is_collected]
-
-        # Create items every 50 points
-        if self.score > self.next_spawn_items_score and self.score > 0:
-            # Luôn cộng mốc điểm NGAY KHI đạt ngưỡng — không phụ thuộc item có thực sự spawn được hay không
-            self.next_spawn_items_score += 50
-
-            item_x = SCREEN_WIDTH + 50
-
-            # THÊM ĐOẠN NÀY: Kiểm tra khoảng cách với chướng ngại vật gần nhất
-            dist_to_last_obs = item_x - getattr(self, 'last_obstacle_x', 0)
-
-            # Chỉ sinh item nếu cách chướng ngại vật ít nhất 200 pixel
-            if dist_to_last_obs > 200:
-                item_speed = self.game_speed
-                item_type = random.choice(['shield', 'speed', 'x2', 'sword'])
-
-                if item_type == 'shield':
-                    self.items.append(Shield(item_x, item_speed))
-                elif item_type == 'speed':
-                    self.items.append(SpeedItem(item_x, item_speed))
-                elif item_type == 'x2':
-                    self.items.append(X2Item(item_x, item_speed))
-                elif item_type == 'sword':
-                    self.items.append(SwordItem(item_x, item_speed))
-
-        for c in self.clouds:
-            c.update()
-            
-        if self.score >= 1500 and not self.is_ai_mode:
-            self.game_won = True
-            # play_sound("win") # Bỏ comment nếu bạn có file âm thanh win
+        # Kiểm tra chiến thắng chế độ Classic (>= 1500 điểm)
+        if self.mode == "classic" and self.score >= gs.CLASSIC_WIN_SCORE:
+            self._finalize_run(won=True, timeout=False)
             return
 
+        # Kiểm tra va chạm (đã sửa trả về True!)
         if self.check_collision():
-            self.game_over = True
-            play_sound("gameover")
-            rect = self.dino.get_rect()
-            for _ in range(40):
-                self.particles.append(Particle(rect.centerx, rect.centery))
-            h_cur = self.highscore_ai if self.is_ai_mode else self.highscore_human
-            if self.score > h_cur:
-                if getattr(self, 'is_ai_mode', False):
-                    self.highscore_ai = self.score
-                    self.ui.highscore = self.score
-                    save_highscore(ai=self.score)
-                else:
-                    self.highscore_human = self.score
-                    self.ui.highscore = self.score
-                    save_highscore(human=self.score)
-            # Kiểm tra và trigger achievements
-            newly = check_achievements(score=self.score, obstacles=self.score)
-            self.pending_achievements.extend(newly)
+            self._finalize_run(won=False, timeout=False)
 
-            # Lưu game session vào DB (non-blocking)
-            try:
-                from src.database_handler import save_game_session, save_highscore_db
-                elapsed_ms = pygame.time.get_ticks() - getattr(self, '_start_ticks', pygame.time.get_ticks())
-                game_mode = 'ai_pve' if self.is_ai_mode else 'human'
-                player_type = 'ai' if self.is_ai_mode else 'human'
-                save_game_session(
-                    game_mode=game_mode,
-                    player_type=player_type,
-                    score=self.score,
-                    game_duration=elapsed_ms // 1000,
-                    end_reason='collision'
-                )
-                save_highscore_db(player_type, self.score, game_mode)
-            except Exception:
-                pass  # DB không có thì bỏ qua
+    def draw(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
+        shake = (
+            (random.randint(-6, 6), random.randint(-5, 5)) if self.shake_timer > 0.0 else (0, 0)
+        )
+        self.ui.draw_environment(self.screen, bg_index=self._bg_index, shake_offset=shake)
 
-        # Tiến trình hiển thị achievement popup
-        if self.ach_popup_item is None and self.pending_achievements:
-            self.ach_popup_item = self.pending_achievements.pop(0)
-            self.ach_popup_timer = 180  # hiện 3 giây (60fps x 3)
-        if self.ach_popup_timer > 0:
-            self.ach_popup_timer -= 1
-            if self.ach_popup_timer == 0:
-                self.ach_popup_item = None
-
-    def get_state(self):
-        nearest = None
-        min_dist = float('inf')
-        for obs in self.obstacles:
-            if obs.x > self.dino.x:
-                dist = obs.x - self.dino.x
-                if dist < min_dist:
-                    min_dist = dist
-                    nearest = obs
-        if nearest is None:
-            return [1.0, 0.5, 0.0, 0.0, 0.0]
-        from src.obstacle import Cactus
-        return [
-            min(min_dist / 500, 1.0),
-            0.0 if isinstance(nearest, Cactus) else 1.0,
-            (self.game_speed - OBSTACLE_SPEED_MIN) / (OBSTACLE_SPEED_MAX - OBSTACLE_SPEED_MIN),
-            min((GROUND_Y - self.dino.y) / 100, 1.0),
-            1.0 if self.dino.is_jumping else 0.0,
-        ]
-
-    # ── Draw ──────────────────────────────────────────────────
-
-    def _draw_hud(self):
-        h = max(self.highscore_ai if self.is_ai_mode else self.highscore_human, self.score)
-
-        # Sử dụng cached HUD background
-        self.screen.blit(get_hud_bg_surface(), (self._half_screen - 130, 5))
-
-        score_label = self.font_hud.render("SCORE", True, (255, 230, 80))
-        score_val   = self.font_hud.render(f"{self.score:05d}", True, (255, 230, 80))
-        hi_label    = self.font_hud.render("HI", True, (200, 200, 200))
-        hi_val      = self.font_hud.render(f"{h:05d}", True, (200, 200, 200))
-        
-        prog_percent = min(100, int((self.score / 1500) * 100))
-        prog_txt  = self.font_speed.render(f"DEST {prog_percent}%", True, (0, 200, 255))
-        
-        self.screen.blit(score_label, (self._half_screen - 118, 12))
-        self.screen.blit(score_val,   (self._half_screen - 30, 12))
-        self.screen.blit(hi_label,    (self._half_screen - 118, 38))
-        self.screen.blit(hi_val,      (self._half_screen - 30, 38))
-        self.screen.blit(prog_txt,    (self._half_screen + 30,  38))
-
-        # Progress bar
-        bar_x, bar_y, bar_w, bar_h = self._half_screen + 30, 14, 90, 10
-        ratio = min(1.0, self.score / 1500)
-        pygame.draw.rect(self.screen, (50, 50, 50), (bar_x, bar_y, bar_w, bar_h), border_radius=4)
-        fill_w = max(1, int(bar_w * ratio))
-        pygame.draw.rect(self.screen, (0, 200, 255),
-                         (bar_x, bar_y, fill_w, bar_h), border_radius=4)
-    
-    def _draw_achievement_popup(self):
-        """Vẽ popup thành tựu mới mở khóa - slide in từ phải sang."""
-        if self.ach_popup_item is None:
-            return
-        # Tính alpha fade-out ở cuối
-        t = self.ach_popup_timer
-        if t > 150:
-            alpha = 255
-        else:
-            alpha = int(255 * t / 150)
-
-        pw, ph = 300, 70
-        margin = 12
-        px = SCREEN_WIDTH - pw - margin
-        py = margin
-
-        panel = pygame.Surface((pw, ph), pygame.SRCALPHA)
-        panel.fill((20, 20, 30, int(220 * alpha / 255)))
-        self.screen.blit(panel, (px, py))
-        pygame.draw.rect(self.screen, (255, 200, 50), (px, py, pw, ph), 2, border_radius=8)
-
-        icon = self.ach_popup_item.get('icon', '🏆')
-        name = self.ach_popup_item.get('name', 'Achievement')
-
-        header = self.font_small.render("NEW ACHIEVEMENT!", True, (255, 200, 50))
-        self.screen.blit(header, (px + 8, py + 6))
-        name_surf = self.font_small.render(f"{icon} {name}", True, (255, 255, 255))
-        self.screen.blit(name_surf, (px + 8, py + 32))
-
-    def draw(self):
-        self.ui._draw_background(self.bg_offset)
-        for c in self.clouds:
-            c.draw(self.screen)
-        self.ui._draw_ground(self.ground_offset)
-
-        # Vẽ dust particles TRƯỚC dino (để dino đè lên)
-        for p in self.dust_particles:
-            p.draw(self.screen)
-
-        self.dino.draw(self.screen)
+        # Vẽ thực thể & hạt TRƯỚC các lớp overlay Pause / Game Over
+        for d in self.dust_particles:
+            d.draw(self.screen)
+        for it in self.items:
+            it.draw(self.screen)
         for obs in self.obstacles:
             obs.draw(self.screen)
-        self._draw_hud()
-        #self._draw_pause_btn()
-        if self.paused:
-            self.ui.draw_pause_menu()
-        elif getattr(self, 'game_won', False):
-            self._draw_god_result()  # Nếu thắng thì gọi bảng GOD
-        elif self.game_over:
-            self.ui.draw_game_over(self.score) # Nếu thua thì gọi bảng Game Over
-            
-        self._draw_achievement_popup()
-        
+        self.dino.draw(self.screen)
+        for p in self.particles:
+            p.draw(self.screen)
 
-        for item in self.items:
-            item.draw(self.screen)
+        if self.flash_timer > 0.0:
+            self.screen.blit(get_overlay_surface(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT, (255, 60, 40, 85)), (0, 0))
 
-        sword_key_str = "" if getattr(self, 'is_ai_mode', False) else "T"
-        self.ui.draw_buffs(
-            self.speed_buff_timer, MAX_SPEED_TIME, 
-            self.x2_buff_timer, MAX_X2_TIME, 
-            getattr(self, 'shield_buff_timer', 0), getattr(game_settings, 'MAX_SHIELD_TIME', 2400),
-            self.dino.sword_charges,
-            sword_key_str
+        # HUD
+        extra = None
+        if self.mode == "time_attack":
+            mins = int(self.time_remaining) // 60
+            secs = int(self.time_remaining) % 60
+            extra = f"{t('time')}: {mins:02d}:{secs:02d}"
+        elif self.mode == "endless":
+            extra = f"{t('speed')}: {self.game_speed:.1f}x"
+
+        self.ui.draw_score(
+            self.screen,
+            score=self.score,
+            highscore=self.highscore,
+            coins_run=self.coins_earned,
+            combo_mult=self.combo_multiplier,
+            extra_line=extra,
         )
+        self.ui.draw_buffs(
+            self.screen,
+            shield_timer=self.shield_timer,
+            speed_timer=self.speed_timer,
+            x2_timer=self.x2_timer,
+            sword_charges=self.dino.sword_charges,
+        )
+        self.ui.draw_pause_button(self.screen, mouse_pos=mouse_pos)
+        self.ui.draw_milestone_and_toasts(self.screen)
 
-        pygame.display.flip()
+        if not self.paused and not self.game_over and not self.game_won and not self.show_tutorial:
+            self.touch.draw(self.screen, sword_charges=self.dino.sword_charges)
 
-    def run_human_mode(self):
-        """
-        Chế độ chơi thủ công.
-        - SPACE / ↑ : nhảy
-        - ↓         : cúi (giữ phím)
-        - A         : obstacle chậm lại 50%
-        - D         : obstacle nhanh lên 150%
-        - P         : pause/resume
-        - R         : restart (khi game over)
-        - ESC       : về menu (khi game over)
-        """
+        # Overlays luôn vẽ sau cùng
+        if self.show_tutorial:
+            self.ui.draw_tutorial_overlay(self.screen, mouse_pos=mouse_pos)
+        elif self.countdown_timer > 0.0:
+            self.ui.draw_countdown(self.screen, self.countdown_timer)
+        elif self.paused:
+            self.ui.draw_pause_menu(self.screen, mouse_pos=mouse_pos)
+        elif self.game_won:
+            self.ui.draw_game_over(
+                self.screen,
+                score=self.score,
+                highscore=self.highscore,
+                is_new_record=self.is_new_record,
+                title_text=t("victory"),
+                title_color=GO_RED,
+                stats_rows=[
+                    (t("score"), str(self.score)),
+                    (t("best"), str(max(self.highscore, self.score))),
+                    (t("obstacles_dodged"), str(self.obstacles_dodged)),
+                    (t("coins_earned"), f"+{self.coins_earned}"),
+                    (t("max_combo"), f"x{self.max_combo}"),
+                ],
+                mouse_pos=mouse_pos,
+            )
+        elif self.game_over:
+            title_txt = t("times_up") if self.ended_by_timeout else t("game_over")
+            title_col = GO_RED if self.ended_by_timeout else GO_DANGER
+            self.ui.draw_game_over(
+                self.screen,
+                score=self.score,
+                highscore=self.highscore,
+                is_new_record=self.is_new_record,
+                title_text=title_txt,
+                title_color=title_col,
+                stats_rows=[
+                    (t("score"), str(self.score)),
+                    (t("best"), str(max(self.highscore, self.score))),
+                    (t("obstacles_dodged"), str(self.obstacles_dodged)),
+                    (t("coins_earned"), f"+{self.coins_earned}"),
+                    (t("max_combo"), f"x{self.max_combo}"),
+                ],
+                mouse_pos=mouse_pos,
+            )
+
+    async def run_human_mode(self) -> str:
+        """Vòng lặp chơi đơn (Classic / Endless / Time Attack) chuẩn async tương thích Pygbag."""
+        self.reset()
         running = True
-        while running:
-            # --- Đọc phím giữ để tính speed_mult ---
-            keys = pygame.key.get_pressed()
-            speed_mult = 1.0
-            jump_held = False
-            if not self.paused and not self.game_over:
-                if keys[pygame.K_a]:
-                    speed_mult = 0.5   # A: chậm 50%
-                elif keys[pygame.K_d]:
-                    speed_mult = 1.5   # D: nhanh 150%
 
-                # Track trạng thái jump key
-                jump_held = keys[pygame.K_SPACE] or keys[pygame.K_UP]
+        while running:
+            dt = min(self.clock.tick(gs.FPS) / 1000.0, gs.MAX_DT)
+            self.touch.reset_frame_flags()
+            mouse_pos = get_virtual_mouse_pos()
 
             for event in pygame.event.get():
+                if self.dm.handle_window_event(event):
+                    continue
                 if event.type == pygame.QUIT:
-                    running = False
+                    return "quit_app"
 
+                # Tutorial lần đầu
+                if self.show_tutorial:
+                    dismiss = False
+                    if event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE):
+                        dismiss = True
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        pos = map_event_pos(event.pos)
+                        if self.ui.tutorial_btn_rect.collidepoint(pos):
+                            dismiss = True
+                    elif event.type == pygame.FINGERDOWN:
+                        dismiss = True
+                    if dismiss:
+                        self.show_tutorial = False
+                        s = get_settings()
+                        s.tutorial_seen = True
+                        s.save()
+                        play_sound("menu_click", volume=0.7)
+                    continue
+
+                # Đang Pause
+                if self.paused:
+                    if event.type == pygame.KEYDOWN:
+                        if event.key in (pygame.K_ESCAPE, pygame.K_p, pygame.K_RETURN):
+                            self.paused = False
+                            play_sound("pause", volume=0.6)
+                        elif event.key == pygame.K_r:
+                            self.reset()
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        action = self.ui.hit_test_pause(map_event_pos(event.pos))
+                        if action == "resume":
+                            self.paused = False
+                            play_sound("menu_click", volume=0.7)
+                        elif action == "restart":
+                            play_sound("menu_click", volume=0.7)
+                            self.reset()
+                        elif action == "menu":
+                            play_sound("menu_click", volume=0.7)
+                            return "menu"
+                    elif event.type == pygame.FINGERDOWN:
+                        action = self.ui.hit_test_pause(self.dm.finger_to_virtual(event.x, event.y))
+                        if action == "resume":
+                            self.paused = False
+                        elif action == "restart":
+                            self.reset()
+                        elif action == "menu":
+                            return "menu"
+                    continue
+
+                # Đang Game Over / Victory
+                if self.game_over or self.game_won:
+                    if event.type == pygame.KEYDOWN:
+                        if event.key in (pygame.K_r, pygame.K_SPACE, pygame.K_RETURN):
+                            play_sound("menu_click", volume=0.7)
+                            self.reset()
+                        elif event.key == pygame.K_ESCAPE:
+                            play_sound("menu_click", volume=0.7)
+                            return "menu"
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        action = self.ui.hit_test_gameover(map_event_pos(event.pos))
+                        if action == "restart":
+                            play_sound("menu_click", volume=0.7)
+                            self.reset()
+                        elif action == "menu":
+                            play_sound("menu_click", volume=0.7)
+                            return "menu"
+                    elif event.type == pygame.FINGERDOWN:
+                        action = self.ui.hit_test_gameover(self.dm.finger_to_virtual(event.x, event.y))
+                        if action == "restart":
+                            self.reset()
+                        elif action == "menu":
+                            return "menu"
+                    continue
+
+                # Đang chơi bình thường: kiểm tra nút Pause trước
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    pos = map_event_pos(event.pos)
+                    if self.ui.is_pause_button_clicked(pos):
+                        self.paused = True
+                        self.touch.clear_all()
+                        play_sound("pause", volume=0.7)
+                        continue
+                elif event.type == pygame.FINGERDOWN:
+                    pos = self.dm.finger_to_virtual(event.x, event.y)
+                    if self.ui.is_pause_button_clicked(pos):
+                        self.paused = True
+                        self.touch.clear_all()
+                        play_sound("pause", volume=0.7)
+                        continue
+
+                # Điều khiển cảm ứng
+                if self.touch.handle_event(event, sword_charges=self.dino.sword_charges):
+                    continue
+
+                # Điều khiển bàn phím đầy đủ (Space/↑/W nhảy, ↓/S cúi, T chém kiếm, P/ESC tạm dừng)
                 if event.type == pygame.KEYDOWN:
-                    if event.key in (pygame.K_SPACE, pygame.K_UP):
-                        if not self.game_over and not self.paused:
-                            self.dino.jump_press()
-                    if event.key == pygame.K_DOWN:
-                        if not self.game_over and not self.paused:
-                            self.dino.duck(True)
-                    if event.key == pygame.K_p:
-                        if not self.game_over:
-                            self.toggle_pause()
-                    if event.key == pygame.K_t:
-                        if not self.game_over and not self.paused:
-                            self.sword_slash()
-                    if event.key == pygame.K_r and (self.game_over or getattr(self, 'game_won', False)):
-                        self.reset()
-                    if event.key == pygame.K_ESCAPE and (self.game_over or getattr(self, 'game_won', False)):
-                        running = False
-
-                if event.type == pygame.KEYUP:
-                    if event.key in (pygame.K_SPACE, pygame.K_UP):
+                    if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+                        self.dino.jump_press()
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
+                        self.dino.duck(True)
+                    elif event.key == pygame.K_t:
+                        self.try_sword_slash()
+                    elif event.key in (pygame.K_p, pygame.K_ESCAPE):
+                        self.paused = True
+                        self.touch.clear_all()
+                        play_sound("pause", volume=0.7)
+                elif event.type == pygame.KEYUP:
+                    if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
                         self.dino.jump_release()
-                    if event.key == pygame.K_DOWN or event.key == pygame.K_s:
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
                         self.dino.duck(False)
 
-                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    if self.ui.is_pause_button_clicked(event.pos) and not self.game_over:
-                        self.toggle_pause()
-                    if  self.paused :
-                        action = self.ui.handle_pause_menu_click(event.pos)
-                        if action == "Resume":
-                            self.paused = False
-                        elif action == "Restart":
-                            self.reset()
-                        elif action == "Quit":
-                            running = False
+            # Áp dụng sự kiện từ nút cảm ứng
+            if not self.paused and not self.game_over and not self.game_won and not self.show_tutorial:
+                if self.touch.jump_just_pressed:
+                    self.dino.jump_press()
+                if self.touch.jump_just_released:
+                    self.dino.jump_release()
+                if self.touch.duck_state_changed:
+                    self.dino.duck(self.touch.is_ducking)
+                if self.touch.sword_just_pressed:
+                    self.try_sword_slash()
 
-            # Update với jump_held để hỗ trợ variable jump height
-            self.update(speed_mult=speed_mult, jump_held=jump_held)
-            self.draw()
-            self.clock.tick(FPS)
+            keys = pygame.key.get_pressed()
+            jump_held = bool(
+                keys[pygame.K_SPACE] or keys[pygame.K_UP] or keys[pygame.K_w] or self.touch.is_jumping_held
+            )
 
-    def run_pve_mode(self, ai_type='neat'):
-        """
-        Chạy chế độ PVE.
-        ai_type: 'neat', 'supervised', hoặc 'hybrid'
-        """
-        from src.lane_game import LaneGame, LANE_H
-        from src.ai_handler import load_genome, _get_inputs_from_lane
-        import neat
+            self.update(jump_held=jump_held, dt=dt)
+            self.draw(mouse_pos=mouse_pos)
+            present_frame()
+            await asyncio.sleep(0)
 
-        # Load AI (su dung cache)
-        net = None
-        jump_model, duck_model = None, None
-        jump_scaler, duck_scaler = None, None
-        hybrid_ai = None
-        cache = _AI_CACHE.get(ai_type)
+        return "menu"
 
-        if ai_type == 'neat':
-            if cache and cache.get('net') is not None:
-                net = cache['net']
-                config = cache['config']
-                ai_label = cache.get('label', "AI (NEAT)")
-                print("Su dung cache NEAT AI")
-            else:
-                genome, config = load_genome()
-                net = neat.nn.FeedForwardNetwork.create(genome, config) if genome else None
-                ai_label = "AI (NEAT)"
-                _AI_CACHE['neat'] = {'net': net, 'config': config, 'label': ai_label}
-                print("Da cache NEAT AI")
+    # ==================== PVE (PLAYER VS AI) ====================
+    async def run_pve_mode(self, ai_type: str = "hybrid") -> str:
+        """Thi đấu chia đôi màn hình Người chơi vs AI (dùng AIOpponent JSON thuần Python)."""
+        settings = get_settings()
+        diff_mult = settings.get_difficulty_multiplier()
+        ai_label = f"{t('ai_label')} ({ai_type.upper()})"
 
-        elif ai_type == 'supervised':
-            if cache and cache.get('jump_model') is not None:
-                jump_model = cache['jump_model']
-                duck_model = cache['duck_model']
-                jump_scaler = cache['jump_scaler']
-                duck_scaler = cache['duck_scaler']
-                ai_label = cache.get('label', "AI (Supervised)")
-                print("Su dung cache Supervised AI")
-            else:
-                try:
-                    from src.supervised_trainer import load_models, predict_action
-                    jump_data, duck_data = load_models()
-                    if jump_data and duck_data:
-                        jump_model, jump_scaler = jump_data['model'], jump_data['scaler']
-                        duck_model, duck_scaler = duck_data['model'], duck_data['scaler']
-                        ai_label = "AI (Supervised)"
-                        _AI_CACHE['supervised'] = {
-                            'jump_model': jump_model, 'duck_model': duck_model,
-                            'jump_scaler': jump_scaler, 'duck_scaler': duck_scaler,
-                            'label': ai_label
-                        }
-                        print("Da cache Supervised AI")
-                    else:
-                        print("Khong load duoc supervised model! Dung NEAT...")
-                        genome, config = load_genome()
-                        net = neat.nn.FeedForwardNetwork.create(genome, config) if genome else None
-                        ai_label = "AI (NEAT)"
-                except Exception as e:
-                    print(f"Loi load supervised: {e}. Dung NEAT...")
-                    genome, config = load_genome()
-                    net = neat.nn.FeedForwardNetwork.create(genome, config) if genome else None
-                    ai_label = "AI (NEAT)"
+        def _create_match():
+            p_lane = LaneGame(0, "human", label=t("player"), dino_folder=settings.skin_dino, collect_data=True, difficulty_mult=diff_mult)
+            a_lane = LaneGame(1, "ai", label=ai_label, dino_folder="ai_dino", collect_data=False, difficulty_mult=diff_mult)
+            opp = AIOpponent(ai_type=ai_type, difficulty=settings.ai_difficulty)
+            return p_lane, a_lane, opp
 
-        elif ai_type == 'hybrid':
-            if cache and cache.get('ai') is not None:
-                hybrid_ai = cache['ai']
-                ai_label = cache.get('label', "AI (Hybrid)")
-                print("Su dung cache Hybrid AI")
-            else:
-                try:
-                    from src.ai_handler import get_hybrid_ai
-                    hybrid_ai = get_hybrid_ai()
-                    ai_label = "AI (Hybrid)"
-                    _AI_CACHE['hybrid'] = {'ai': hybrid_ai, 'label': ai_label}
-                    print("Da cache Hybrid AI")
-                except Exception as e:
-                    print(f"Loi load hybrid: {e}. Dung NEAT...")
-                    genome, config = load_genome()
-                    net = neat.nn.FeedForwardNetwork.create(genome, config) if genome else None
-                    ai_label = "AI (NEAT)"
+        player_lane, ai_lane, ai_opponent = _create_match()
+        ui = UILayer(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT, gs.GROUND_Y)
+        touch = TouchControlsOverlay(show_sword=True)
+        countdown = gs.COUNTDOWN_DURATION
+        paused = False
+        result_recorded = False
+        match_over = False
+        winner_title = ""
+        winner_col = GO_RED
+        is_new_rec = False
 
-        same_map = getattr(game_settings, 'two_lane_map_mode', 'same') == 'same'
-        ai_state, player_state = self._create_lane_random_states(same_map=same_map)
+        while True:
+            dt = min(self.clock.tick(gs.FPS) / 1000.0, gs.MAX_DT)
+            touch.reset_frame_flags()
+            mouse_pos = get_virtual_mouse_pos()
 
-        ai_lane, ai_state = self._create_lane_with_random_state(
-            ai_state,
-            'ai_dino', ai_label,
-            label_color=(200, 150, 255),
-            sword_key='T'
-        )
-        player_lane, player_state = self._create_lane_with_random_state(
-            player_state,
-            'dino', 'PLAYER',
-            label_color=(255, 230, 80),
-            sword_key='T'
-        )
-        div = pygame.Surface((SCREEN_WIDTH, 4)); div.fill((255, 200, 50))
-        font_hint = get_cached_font('Arial', 16)
-        running = True
-        game_ended = False
-        match_result = None
-        
-        while running:
             for event in pygame.event.get():
-                if event.type == pygame.QUIT: running = False
-                if event.type == pygame.KEYDOWN:
-                    if event.key in (pygame.K_SPACE, pygame.K_UP):
-                        if not player_lane.game_over: player_lane.dino.jump_press()
-                    if event.key == pygame.K_DOWN:
-                        if not player_lane.game_over: player_lane.dino.duck(True)
-                    if event.key == pygame.K_r:
-                        game_ended = False
-                        match_result = None
-                        ai_state, player_state = self._create_lane_random_states(same_map=same_map)
-                        ai_lane, ai_state = self._create_lane_with_random_state(
-                            ai_state,
-                            'ai_dino', ai_label,
-                            label_color=(200, 150, 255),
-                            sword_key='T'
-                        )
-                        player_lane, player_state = self._create_lane_with_random_state(
-                            player_state,
-                            'dino', 'PLAYER',
-                            label_color=(255, 230, 80),
-                            sword_key='T'
-                        ) 
-                    if event.key == pygame.K_ESCAPE: running = False
-                    if event.key == pygame.K_t:
-                        if not player_lane.game_over: player_lane.sword_slash()
-                if event.type == pygame.KEYUP:
-                    if event.key in (pygame.K_SPACE, pygame.K_UP):
-                        player_lane.dino.jump_release()
-                    if event.key == pygame.K_DOWN: player_lane.dino.duck(False)
-
-            if not ai_lane.game_over:
-                # ===== HELPER: Rule-based obstacle dodge override =====
-                def _apply_obstacle_dodge(action_list, lane):
-                    """Scan tất cả obstacles và override AI action khi cần.
-                    
-                    Xử lý:
-                    - CHIM: Detect chim trên đầu, cúi khi gần, không nhảy vào chim
-                    - CACTUS: Safety net — nhảy khi cactus quá gần mà AI chưa phản ứng
-                    """
-                    from src.obstacle import Bird
-                    dino_x = lane.dino.x
-                    dino_right = dino_x + lane.dino.width
-
-                    nearest_bird_dist = float('inf')
-                    nearest_cactus_dist = float('inf')
-                    bird_overhead = False
-
-                    for obs in lane.obstacles:
-                        if isinstance(obs, Bird):
-                            bird_right = obs.x + obs.width
-                            if bird_right > dino_x:
-                                dist = max(0, obs.x - dino_x)
-                                nearest_bird_dist = min(nearest_bird_dist, dist)
-                                if obs.x < dino_right:
-                                    bird_overhead = True
-                        else:
-                            if obs.x > dino_x:
-                                dist = obs.x - dino_x
-                                nearest_cactus_dist = min(nearest_cactus_dist, dist)
-
-                    has_bird_near = nearest_bird_dist < 400
-
-                    # === BIRD LOGIC ===
-                    if bird_overhead:
-                        # Chim TRÊN ĐẦU → buộc cúi
-                        action_list[0] = 0
-                        if len(action_list) > 1:
-                            action_list[1] = 1
-                        else:
-                            action_list.append(1)
-                    elif has_bird_near:
-                        if nearest_cactus_dist < nearest_bird_dist and nearest_cactus_dist < 150:
-                            # Cactus gần hơn chim → nhảy qua cactus
-                            action_list[0] = 1
-                            if len(action_list) > 1:
-                                action_list[1] = 0
-                        else:
-                            # Chim đang tới → KHÔNG nhảy
-                            action_list[0] = 0
-                            if nearest_bird_dist < 350:
-                                if len(action_list) > 1:
-                                    action_list[1] = 1
-                                else:
-                                    action_list.append(1)
-                    else:
-                        # === CACTUS SAFETY NET ===
-                        # Nếu cactus gần mà AI chưa nhảy → buộc nhảy
-                        if nearest_cactus_dist < 200 and not lane.dino.is_jumping and not lane.dino.is_ducking:
-                            action_list[0] = 1
-                            if len(action_list) > 1:
-                                action_list[1] = 0
-
-                    return action_list
-                # ===== END HELPER =====
-
-                if ai_type == 'neat' and net:
-                    inputs = _get_inputs_from_lane(ai_lane)
-                    neat_output = list(net.activate(inputs))
-                    neat_output = _apply_obstacle_dodge(neat_output, ai_lane)
-
-                    ai_state = self._update_lane_with_random_state(
-                        ai_lane, ai_state, action=neat_output
-                    )
-                elif ai_type == 'supervised' and jump_model and duck_model:
-                    from src.ai_handler import _get_inputs
-                    from src.lane_game import LOGIC_Y
-                    inputs = _get_inputs(ai_lane.dino, ai_lane.obstacles, ai_lane.game_speed, ground_y=LOGIC_Y)
-                    action = list(predict_action(jump_model, jump_scaler, duck_model, duck_scaler, inputs))
-                    action = _apply_obstacle_dodge(action, ai_lane)
-
-                    ai_state = self._update_lane_with_random_state(
-                        ai_lane, ai_state, action=action[:2]
-                    )
-                elif ai_type == 'hybrid' and hybrid_ai:
-                    from src.ai_handler import _get_inputs
-                    from src.lane_game import LOGIC_Y
-                    inputs = _get_inputs(ai_lane.dino, ai_lane.obstacles, ai_lane.game_speed, ground_y=LOGIC_Y)
-                    action = list(hybrid_ai.predict(inputs))
-                    action = _apply_obstacle_dodge(action, ai_lane)
-
-                    ai_state = self._update_lane_with_random_state(ai_lane, ai_state, action=action)
-                else:
-                    ai_state = self._update_lane_with_random_state(ai_lane, ai_state)
-            else:
-                ai_state = self._update_lane_with_random_state(ai_lane, ai_state)
-
-            player_state = self._update_lane_with_random_state(player_lane, player_state)
-            if not game_ended:
-                if ai_lane.game_over and player_lane.game_over:
-                    if player_lane.score > ai_lane.score:
-                        match_result = "YOU WIN!"
-                    elif ai_lane.score > player_lane.score:
-                        match_result = "AI WINS!"
-                    else:
-                        match_result = "DRAW!"
-                    game_ended = True
-            ai_lane.draw(show_go=False) 
-            player_lane.draw(show_go=False)
-            self.screen.blit(ai_lane.surface, (0, 0))
-            self.screen.blit(div, (0, LANE_H))
-            self.screen.blit(player_lane.surface, (0, LANE_H + 4))
-            if game_ended:
-                # 1. Phủ mờ toàn màn hình
-                ov = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-                ov.fill((0, 0, 0, 180))
-                self.screen.blit(ov, (0, 0))
-
-                # 2. Vẽ khung bảng ở giữa
-                pw, ph = 420, 220
-                px, py = SCREEN_WIDTH // 2 - pw // 2, (LANE_H * 2 + 4) // 2 - ph // 2
-                panel = pygame.Surface((pw, ph), pygame.SRCALPHA)
-                panel.fill((20, 25, 30, 240))
-                self.screen.blit(panel, (px, py))
-                pygame.draw.rect(self.screen, (255, 215, 0), (px, py, pw, ph), 3, border_radius=12)
-
-                # 3. Vẽ chữ kết quả
-                font_result = get_cached_font('impact', 50)
-                font_score = get_cached_font('Arial', 24, bold=True)
-                
-                # Màu chữ tùy theo kết quả
-                title_col = (255, 230, 80) if "YOU" in match_result else (200, 150, 255) if "AI" in match_result else (200, 200, 200)
-                
-                res_txt = font_result.render(match_result, True, title_col)
-                self.screen.blit(res_txt, res_txt.get_rect(center=(SCREEN_WIDTH // 2, py + 50)))
-
-                p_txt = font_score.render(f"Your Score: {player_lane.score:05d}", True, (255, 230, 80))
-                self.screen.blit(p_txt, p_txt.get_rect(center=(SCREEN_WIDTH // 2, py + 110)))
-
-                ai_txt = font_score.render(f"AI Score: {ai_lane.score:05d}", True, (200, 150, 255))
-                self.screen.blit(ai_txt, ai_txt.get_rect(center=(SCREEN_WIDTH // 2, py + 150)))
-            
-            hint = font_hint.render('R - Retry  |  ESC - Menu', True, (220, 220, 220))
-            self.screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, LANE_H * 2 + 4 - 20)))
-            pygame.display.flip(); self.clock.tick(FPS)
-
-    def run_pvp_mode(self):
-        from src.lane_game import LaneGame, LANE_H
-        from src.utils import get_cached_font
-
-        same_map = getattr(game_settings, 'two_lane_map_mode', 'same') == 'same'
-        p1_rand_state, p2_rand_state = self._create_lane_random_states(same_map=same_map)
-
-        p1, p1_rand_state = self._create_lane_with_random_state(
-            p1_rand_state,
-            'dino', 'PLAYER 1',
-            label_color=(255, 230, 80),
-            collect_data=False,
-            player_type="human",
-            sword_key='T'
-        )
-        p2, p2_rand_state = self._create_lane_with_random_state(
-            p2_rand_state,
-            'ai_dino', 'PLAYER 2',
-            label_color=(200, 150, 255),
-            collect_data=False,
-            player_type="ai",
-            sword_key='L'
-        )
-
-        div = pygame.Surface((SCREEN_WIDTH, 4))
-        div.fill((255, 200, 50))
-
-        font_res = get_cached_font('Arial', 22, bold=True)
-        font_hint = get_cached_font('Arial', 16)
-
-        running = True
-
-        # Track keys đang được nhấn
-        p1_keys = {'jump': False, 'duck': False}
-        p2_keys = {'jump': False, 'duck': False}
-
-        # Cache surfaces để không vẽ lại khi đã game over
-        p1_surface_cache = None
-        p2_surface_cache = None
-        both_game_over_drawn = False
-        game_ended = False
-        match_result = None
-
-        while running:
-            for event in pygame.event.get():
+                if self.dm.handle_window_event(event):
+                    continue
                 if event.type == pygame.QUIT:
-                    running = False
+                    player_lane.flush_collected_data()
+                    return "quit_app"
+
+                if paused:
+                    if event.type == pygame.KEYDOWN:
+                        if event.key in (pygame.K_ESCAPE, pygame.K_p, pygame.K_RETURN):
+                            paused = False
+                            play_sound("pause", volume=0.6)
+                        elif event.key == pygame.K_r:
+                            player_lane.flush_collected_data()
+                            player_lane, ai_lane, ai_opponent = _create_match()
+                            countdown, paused, result_recorded, match_over = gs.COUNTDOWN_DURATION, False, False, False
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        act = ui.hit_test_pause(map_event_pos(event.pos))
+                        if act == "resume":
+                            paused = False
+                        elif act == "restart":
+                            player_lane.flush_collected_data()
+                            player_lane, ai_lane, ai_opponent = _create_match()
+                            countdown, paused, result_recorded, match_over = gs.COUNTDOWN_DURATION, False, False, False
+                        elif act == "menu":
+                            player_lane.flush_collected_data()
+                            return "menu"
+                    continue
+
+                if match_over:
+                    if event.type == pygame.KEYDOWN:
+                        if event.key in (pygame.K_r, pygame.K_SPACE, pygame.K_RETURN):
+                            play_sound("menu_click", volume=0.7)
+                            player_lane, ai_lane, ai_opponent = _create_match()
+                            countdown, result_recorded, match_over = gs.COUNTDOWN_DURATION, False, False
+                        elif event.key == pygame.K_ESCAPE:
+                            play_sound("menu_click", volume=0.7)
+                            return "menu"
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        act = ui.hit_test_gameover(map_event_pos(event.pos))
+                        if act == "restart":
+                            play_sound("menu_click", volume=0.7)
+                            player_lane, ai_lane, ai_opponent = _create_match()
+                            countdown, result_recorded, match_over = gs.COUNTDOWN_DURATION, False, False
+                        elif act == "menu":
+                            play_sound("menu_click", volume=0.7)
+                            return "menu"
+                    continue
+
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if ui.is_pause_button_clicked(map_event_pos(event.pos)):
+                        paused = True
+                        touch.clear_all()
+                        play_sound("pause", volume=0.7)
+                        continue
+
+                if touch.handle_event(event, sword_charges=player_lane.dino.sword_charges):
+                    continue
+
                 if event.type == pygame.KEYDOWN:
-                    # P1: W = Jump, S = Duck
-                    if event.key == pygame.K_w and not p1.game_over:
-                        if not p1_keys['jump']:
-                            p1.dino.jump_press()
-                            p1_keys['jump'] = True
-                    if event.key == pygame.K_s and not p1.game_over:
-                        if not p1_keys['duck']:
-                            p1.dino.duck(True)
-                            p1_keys['duck'] = True
+                    if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+                        player_lane.dino.jump_press()
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
+                        player_lane.dino.duck(True)
+                    elif event.key == pygame.K_t:
+                        player_lane.try_sword_slash()
+                    elif event.key in (pygame.K_p, pygame.K_ESCAPE):
+                        paused = True
+                        touch.clear_all()
+                        play_sound("pause", volume=0.7)
+                elif event.type == pygame.KEYUP:
+                    if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+                        player_lane.dino.jump_release()
+                    elif event.key in (pygame.K_DOWN, pygame.K_s):
+                        player_lane.dino.duck(False)
 
-                    # P2: Up = Jump, Down = Duck
-                    if event.key == pygame.K_UP and not p2.game_over:
-                        if not p2_keys['jump']:
-                            p2.dino.jump_press()
-                            p2_keys['jump'] = True
-                    if event.key == pygame.K_DOWN and not p2.game_over:
-                        if not p2_keys['duck']:
-                            p2.dino.duck(True)
-                            p2_keys['duck'] = True
+            if not paused and not match_over:
+                if touch.jump_just_pressed:
+                    player_lane.dino.jump_press()
+                if touch.jump_just_released:
+                    player_lane.dino.jump_release()
+                if touch.duck_state_changed:
+                    player_lane.dino.duck(touch.is_ducking)
+                if touch.sword_just_pressed:
+                    player_lane.try_sword_slash()
 
-                    # Game controls
-                    if event.key == pygame.K_r:
-                        # Reset trạng thái input để tránh kẹt phím
-                        if p1_keys['jump']:
-                            p1.dino.jump_release()
-                        if p2_keys['jump']:
-                            p2.dino.jump_release()
-                        if p1_keys['duck']:
-                            p1.dino.duck(False)
-                        if p2_keys['duck']:
-                            p2.dino.duck(False)
+                if countdown > 0.0:
+                    countdown = max(0.0, countdown - dt)
+                else:
+                    keys = pygame.key.get_pressed()
+                    p_jump_held = bool(keys[pygame.K_SPACE] or keys[pygame.K_UP] or keys[pygame.K_w] or touch.is_jumping_held)
+                    player_lane.update(jump_held=p_jump_held, dt=dt)
 
-                        p1_rand_state, p2_rand_state = self._create_lane_random_states(same_map=same_map)
-                        p1, p1_rand_state = self._create_lane_with_random_state(
-                            p1_rand_state,
-                            'dino', 'PLAYER 1',
-                            label_color=(255, 230, 80),
-                            collect_data=False,
-                            player_type="human",
-                            sword_key='T'
+                    if not ai_lane.game_over:
+                        ai_act = ai_opponent.predict(
+                            ai_lane.dino, ai_lane.obstacles, ai_lane.game_speed, ground_y=ai_lane.dino.ground_y, dt=dt
                         )
-                        p2, p2_rand_state = self._create_lane_with_random_state(
-                            p2_rand_state,
-                            'ai_dino', 'PLAYER 2',
-                            label_color=(200, 150, 255),
-                            collect_data=False,
-                            player_type="ai",
-                            sword_key='L'
-                        )
-                        p1_keys = {'jump': False, 'duck': False}
-                        p2_keys = {'jump': False, 'duck': False}
-                        p1_surface_cache = None
-                        p2_surface_cache = None
-                        both_game_over_drawn = False
-                        game_ended = False
-                        match_result = None
-                    if event.key == pygame.K_ESCAPE:
-                        running = False
-                    # P1: T = Sword | P2: K_1 = Sword
-                    if event.key == pygame.K_t:
-                        if not p1.game_over: p1.sword_slash()
-                    if event.key == pygame.K_l:
-                        if not p2.game_over: p2.sword_slash()
+                        # AI chủ động dùng kiếm nếu chướng ngại vật quá sát
+                        if ai_lane.dino.sword_charges > 0:
+                            for obs in ai_lane.obstacles:
+                                if 0 < (obs.x - (ai_lane.dino.x + ai_lane.dino.width)) < 110:
+                                    ai_lane.try_sword_slash()
+                                    break
+                        ai_lane.update(action=ai_act, jump_held=False, dt=dt)
 
-                if event.type == pygame.KEYUP:
-                    # P1: nhả W/S
-                    if event.key == pygame.K_w:
-                        if p1_keys['jump']:
-                            p1.dino.jump_release()
-                            p1_keys['jump'] = False
-                    if event.key == pygame.K_s:
-                        if p1_keys['duck']:
-                            p1.dino.duck(False)
-                            p1_keys['duck'] = False
+                    if player_lane.game_over and ai_lane.game_over:
+                        match_over = True
+                        if not result_recorded:
+                            result_recorded = True
+                            samples_saved = player_lane.flush_collected_data()
+                            if player_lane.score > ai_lane.score:
+                                winner_title, winner_col, won_pve = t("you_win"), GO_GREEN, True
+                                play_sound("victory", volume=0.85)
+                            elif ai_lane.score > player_lane.score:
+                                winner_title, winner_col, won_pve = t("ai_wins"), GO_DANGER, False
+                                play_sound("gameover", volume=0.8)
+                            else:
+                                winner_title, winner_col, won_pve = t("draw"), GO_RED, None
+                                play_sound("score", volume=0.75)
+                            profile = get_profile()
+                            profile.update_highscore("ai", ai_lane.score)
+                            is_new_rec, newly = profile.record_game_result(
+                                mode="pve",
+                                score=player_lane.score,
+                                obstacles_dodged=player_lane.obstacles_dodged,
+                                coins_earned=player_lane.coins_earned + (10 if won_pve else 0),
+                                won_pve=won_pve,
+                                training_samples_added=samples_saved,
+                            )
+                            if newly:
+                                ui.queue_achievements(newly)
 
-                    # P2: nhả Up/Down
-                    if event.key == pygame.K_UP:
-                        if p2_keys['jump']:
-                            p2.dino.jump_release()
-                            p2_keys['jump'] = False
-                    if event.key == pygame.K_DOWN:
-                        if p2_keys['duck']:
-                            p2.dino.duck(False)
-                            p2_keys['duck'] = False
+            ui.update(0.0, dt=dt)
 
-            # --- BƯỚC 2: CẬP NHẬT TÁCH BIỆT "VŨ TRỤ" ---
+            # Vẽ đúng 358 + 4 + 358 = 720px không bị cắt đáy
+            player_lane.draw(self.screen, 0)
+            pygame.draw.rect(self.screen, (255, 215, 70), (0, LANE_HEIGHT, gs.SCREEN_WIDTH, gs.LANE_DIVIDER_HEIGHT))
+            ai_lane.draw(self.screen, LANE_HEIGHT + gs.LANE_DIVIDER_HEIGHT)
+            ui.draw_pause_button(self.screen, mouse_pos=mouse_pos)
+            ui.draw_milestone_and_toasts(self.screen)
 
-            # Chỉ update P1 nếu chưa game over
-            if not p1.game_over:
-                p1_rand_state = self._update_lane_with_random_state(p1, p1_rand_state)
-            else:
-                # P1 đã chết, vẽ lại surface cuối cùng và cache lại
-                if p1_surface_cache is None:
-                    p1.draw(show_go=False)
-                    p1_surface_cache = p1.surface.copy()
+            if not paused and not match_over:
+                touch.draw(self.screen, sword_charges=player_lane.dino.sword_charges)
+            if countdown > 0.0:
+                ui.draw_countdown(self.screen, countdown)
+            elif paused:
+                ui.draw_pause_menu(self.screen, mouse_pos=mouse_pos)
+            elif match_over:
+                ui.draw_game_over(
+                    self.screen,
+                    score=player_lane.score,
+                    highscore=get_profile().get_highscore("pve"),
+                    is_new_record=is_new_rec,
+                    title_text=winner_title,
+                    title_color=winner_col,
+                    stats_rows=[
+                        (t("player"), str(player_lane.score)),
+                        (ai_label, str(ai_lane.score)),
+                        (t("coins_earned"), f"+{player_lane.coins_earned}"),
+                    ],
+                    mouse_pos=mouse_pos,
+                )
 
-            # Chỉ update P2 nếu chưa game over
-            if not p2.game_over:
-                p2_rand_state = self._update_lane_with_random_state(p2, p2_rand_state)
-            else:
-                # P2 đã chết, vẽ lại surface cuối cùng và cache lại
-                if p2_surface_cache is None:
-                    p2.draw(show_go=False)
-                    p2_surface_cache = p2.surface.copy()
+            present_frame()
+            await asyncio.sleep(0)
 
-            # --- KẾT THÚC BƯỚC 2 ---
+    # ==================== PVP (2 PLAYERS LOCAL) ====================
+    async def run_pvp_mode(self) -> str:
+        """Thi đấu 2 người trên cùng máy: P1 (Space/↑/↓/T) vs P2 (W/S/F)."""
+        settings = get_settings()
+        diff_mult = settings.get_difficulty_multiplier()
+        p1_skin = settings.skin_dino
+        p2_skin = "dino2" if p1_skin != "dino2" else "dino3"
 
-            # THÊM ĐOẠN LOGIC PHÂN ĐỊNH THẮNG THUA Ở ĐÂY
-            if not game_ended:
-                # Trường hợp 2 & 3: Cả 2 cùng chết
-                if p1.game_over and p2.game_over:
-                    if p1.score > p2.score:
-                        match_result = "PLAYER 1 WINS!"
-                    elif p2.score > p1.score:
-                        match_result = "PLAYER 2 WINS!"
-                    else:
-                        match_result = "DRAW!"
-                    game_ended = True
+        def _create_pvp():
+            l1 = LaneGame(0, "human", label=f"{t('player_1')} (↑/↓/T)", dino_folder=p1_skin, difficulty_mult=diff_mult)
+            l2 = LaneGame(1, "human", label=f"{t('player_2')} (W/S/F)", dino_folder=p2_skin, difficulty_mult=diff_mult)
+            return l1, l2
 
-            # ==========================================
+        lane1, lane2 = _create_pvp()
+        ui = UILayer(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT, gs.GROUND_Y)
+        countdown = gs.COUNTDOWN_DURATION
+        paused = False
+        match_over = False
+        winner_title = ""
+        winner_col = GO_RED
 
-            # Draw - sử dụng cache nếu đã game over
-            if p1_surface_cache is not None:
-                self.screen.blit(p1_surface_cache, (0, 0))
-            else:
-                p1.draw()
-                self.screen.blit(p1.surface, (0, 0))
+        while True:
+            dt = min(self.clock.tick(gs.FPS) / 1000.0, gs.MAX_DT)
+            mouse_pos = get_virtual_mouse_pos()
 
-            self.screen.blit(div, (0, LANE_H))
+            for event in pygame.event.get():
+                if self.dm.handle_window_event(event):
+                    continue
+                if event.type == pygame.QUIT:
+                    return "quit_app"
 
-            if p2_surface_cache is not None:
-                self.screen.blit(p2_surface_cache, (0, LANE_H + 4))
-            else:
-                p2.draw()
-                self.screen.blit(p2.surface, (0, LANE_H + 4))
+                if paused:
+                    if event.type == pygame.KEYDOWN:
+                        if event.key in (pygame.K_ESCAPE, pygame.K_p, pygame.K_RETURN):
+                            paused = False
+                            play_sound("pause", volume=0.6)
+                        elif event.key == pygame.K_r:
+                            lane1, lane2 = _create_pvp()
+                            countdown, paused, match_over = gs.COUNTDOWN_DURATION, False, False
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        act = ui.hit_test_pause(map_event_pos(event.pos))
+                        if act == "resume":
+                            paused = False
+                        elif act == "restart":
+                            lane1, lane2 = _create_pvp()
+                            countdown, paused, match_over = gs.COUNTDOWN_DURATION, False, False
+                        elif act == "menu":
+                            return "menu"
+                    continue
 
-            # VẼ BẢNG KẾT QUẢ TỔNG
-            if game_ended:
-                # 1. Phủ mờ màn hình
-                ov = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-                ov.fill((0, 0, 0, 180))
-                self.screen.blit(ov, (0, 0))
+                if match_over:
+                    if event.type == pygame.KEYDOWN:
+                        if event.key in (pygame.K_r, pygame.K_RETURN):
+                            play_sound("menu_click", volume=0.7)
+                            lane1, lane2 = _create_pvp()
+                            countdown, match_over = gs.COUNTDOWN_DURATION, False
+                        elif event.key == pygame.K_ESCAPE:
+                            play_sound("menu_click", volume=0.7)
+                            return "menu"
+                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                        act = ui.hit_test_gameover(map_event_pos(event.pos))
+                        if act == "restart":
+                            lane1, lane2 = _create_pvp()
+                            countdown, match_over = gs.COUNTDOWN_DURATION, False
+                        elif act == "menu":
+                            return "menu"
+                    continue
 
-                # 2. Vẽ khung bảng kết quả ở giữa màn hình
-                pw, ph = 420, 220
-                px = SCREEN_WIDTH // 2 - pw // 2
-                py = SCREEN_HEIGHT // 2 - ph // 2
-                panel = pygame.Surface((pw, ph), pygame.SRCALPHA)
-                panel.fill((20, 25, 30, 240))
-                self.screen.blit(panel, (px, py))
-                pygame.draw.rect(self.screen, (255, 215, 0), (px, py, pw, ph), 3, border_radius=12)
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if ui.is_pause_button_clicked(map_event_pos(event.pos)):
+                        paused = True
+                        play_sound("pause", volume=0.7)
+                        continue
 
-                # 3. Vẽ text kết quả
-                font_result = get_cached_font('impact', 50)
-                font_score = get_cached_font('Arial', 24, bold=True)
-                
-                # Màu chữ tiêu đề tùy theo ai thắng
-                title_col = (255, 230, 80) if "1" in match_result else (200, 150, 255) if "2" in match_result else (200, 200, 200)
-                
-                res_txt = font_result.render(match_result, True, title_col)
-                self.screen.blit(res_txt, res_txt.get_rect(center=(SCREEN_WIDTH // 2, py + 50)))
+                if event.type == pygame.KEYDOWN:
+                    # Player 1: Space / UP / DOWN / T
+                    if event.key in (pygame.K_SPACE, pygame.K_UP):
+                        lane1.dino.jump_press()
+                    elif event.key == pygame.K_DOWN:
+                        lane1.dino.duck(True)
+                    elif event.key == pygame.K_t:
+                        lane1.try_sword_slash()
+                    # Player 2: W / S / F
+                    elif event.key == pygame.K_w:
+                        lane2.dino.jump_press()
+                    elif event.key == pygame.K_s:
+                        lane2.dino.duck(True)
+                    elif event.key == pygame.K_f:
+                        lane2.try_sword_slash()
+                    elif event.key in (pygame.K_p, pygame.K_ESCAPE):
+                        paused = True
+                        play_sound("pause", volume=0.7)
+                elif event.type == pygame.KEYUP:
+                    if event.key in (pygame.K_SPACE, pygame.K_UP):
+                        lane1.dino.jump_release()
+                    elif event.key == pygame.K_DOWN:
+                        lane1.dino.duck(False)
+                    elif event.key == pygame.K_w:
+                        lane2.dino.jump_release()
+                    elif event.key == pygame.K_s:
+                        lane2.dino.duck(False)
 
-                p1_txt = font_score.render(f"P1 Score: {p1.score:05d}", True, (255, 230, 80))
-                self.screen.blit(p1_txt, p1_txt.get_rect(center=(SCREEN_WIDTH // 2, py + 110)))
+            if not paused and not match_over:
+                if countdown > 0.0:
+                    countdown = max(0.0, countdown - dt)
+                else:
+                    keys = pygame.key.get_pressed()
+                    lane1.update(jump_held=bool(keys[pygame.K_SPACE] or keys[pygame.K_UP]), dt=dt)
+                    lane2.update(jump_held=bool(keys[pygame.K_w]), dt=dt)
+                    if lane1.game_over and lane2.game_over:
+                        match_over = True
+                        if lane1.score > lane2.score:
+                            winner_title, winner_col = t("p1_wins"), GO_GREEN
+                        elif lane2.score > lane1.score:
+                            winner_title, winner_col = t("p2_wins"), (80, 200, 255)
+                        else:
+                            winner_title, winner_col = t("draw"), GO_RED
+                        play_sound("victory", volume=0.8)
 
-                p2_txt = font_score.render(f"P2 Score: {p2.score:05d}", True, (200, 150, 255))
-                self.screen.blit(p2_txt, p2_txt.get_rect(center=(SCREEN_WIDTH // 2, py + 150)))
-            # ==========================================
-            
-            # Hiển thị hint điều khiển
-            hint = font_hint.render('P1: W=Jump, S=Duck  |  P2: Up=Jump, Down=Duck  |  R=Retry  |  ESC=Menu', True, (220, 220, 220))
-            self.screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT - 30)))
+            lane1.draw(self.screen, 0)
+            pygame.draw.rect(self.screen, (255, 215, 70), (0, LANE_HEIGHT, gs.SCREEN_WIDTH, gs.LANE_DIVIDER_HEIGHT))
+            lane2.draw(self.screen, LANE_HEIGHT + gs.LANE_DIVIDER_HEIGHT)
+            ui.draw_pause_button(self.screen, mouse_pos=mouse_pos)
 
-            pygame.display.flip()
-            self.clock.tick(120)  # PVP mode chạy 120 FPS mượt hơn
-    def _draw_god_result(self):
-        # 1. Phủ màn hình màu vàng nhạt bán trong suốt cho sang trọng
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-        overlay.fill((255, 215, 0, 100)) 
-        self.screen.blit(overlay, (0, 0))
+            if countdown > 0.0:
+                ui.draw_countdown(self.screen, countdown)
+            elif paused:
+                ui.draw_pause_menu(self.screen, mouse_pos=mouse_pos)
+            elif match_over:
+                ui.draw_game_over(
+                    self.screen,
+                    score=max(lane1.score, lane2.score),
+                    highscore=max(lane1.score, lane2.score),
+                    is_new_record=False,
+                    title_text=winner_title,
+                    title_color=winner_col,
+                    stats_rows=[
+                        (t("player_1"), str(lane1.score)),
+                        (t("player_2"), str(lane2.score)),
+                    ],
+                    mouse_pos=mouse_pos,
+                )
 
-        # 2. Vẽ bảng thông báo
-        pw, ph = 500, 250
-        px, py = SCREEN_WIDTH // 2 - pw // 2, SCREEN_HEIGHT // 2 - ph // 2
-        pygame.draw.rect(self.screen, (20, 20, 20), (px, py, pw, ph), border_radius=15)
-        pygame.draw.rect(self.screen, (255, 215, 0), (px, py, pw, ph), 4, border_radius=15)
-
-        # Thử đổi sang "tahoma" hoặc "segoe ui"
-        font_god = pygame.font.SysFont("tahoma", 45, bold=True)
-        txt_god = font_god.render("BẠN CHÍNH LÀ GOD", True, (245, 205, 0))
-        self.screen.blit(txt_god, txt_god.get_rect(center=(SCREEN_WIDTH // 2, py + 70)))
-
-        font_text = pygame.font.SysFont("tahoma", 24)
-        
-        # Nếu font tahoma vẫn lỗi, hãy sửa text thành: "Diem cua ban:"
-        txt_score = font_text.render(f"Điểm của bạn: {self.score}", True, (255, 255, 255))
-        self.screen.blit(txt_score, txt_score.get_rect(center=(SCREEN_WIDTH // 2, py + 140)))
-
-        # Tương tự: "Nhan R de choi lai | ESC de thoat"
-        txt_hint = font_text.render("Nhấn R để chơi lại | ESC để thoát", True, (200, 200, 200))
-        self.screen.blit(txt_hint, txt_hint.get_rect(center=(SCREEN_WIDTH // 2, py + 200)))
+            present_frame()
+            await asyncio.sleep(0)

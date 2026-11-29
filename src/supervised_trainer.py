@@ -1,269 +1,171 @@
 """
-Supervised Trainer - Train AI từ dữ liệu đã thu thập
-Sử dụng Neural Network để học từ hành động của người chơi
+Supervised Trainer - Huấn luyện mạng nơ-ron có giám sát cho PC AI Lab.
+Xử lý chuẩn 8 đặc trưng đồng nhất, dùng đúng scaler riêng cho jump và duck,
+hỗ trợ sklearn (nếu có) hoặc fallback MLP viết bằng NumPy thuần, và xuất trực tiếp ra JSON an toàn.
 """
-import numpy as np
+from __future__ import annotations
+
 import json
-import os
-from sklearn.model_selection import train_test_split
-from sklearn.neural_network import MLPClassifier
-from sklearn.preprocessing import StandardScaler
-import pickle
+from pathlib import Path
+from typing import Any
 
-# Try to import from database
-try:
-    from src.database_handler import get_connection, get_training_data_count
-    DATABASE_AVAILABLE = True
-except:
-    DATABASE_AVAILABLE = False
+from src.ai_inference import clear_ai_model_cache, load_supervised_json_models
+from src.data_collector import get_collector
+from src.paths import get_user_file
 
 
-def get_data_path():
-    """Lấy đường dẫn file training data"""
-    return os.path.join(os.path.dirname(__file__), '..', 'training_data.json')
+def _normalize_feature_vector(vec: list[float]) -> list[float] | None:
+    """Chuẩn hóa cả mẫu 6 đặc trưng cũ lẫn 8 đặc trưng mới về đúng 8 đặc trưng."""
+    if not isinstance(vec, (list, tuple)):
+        return None
+    if len(vec) == 8:
+        return [float(x) for x in vec]
+    if len(vec) == 6:
+        # [dist1, type1, speed, height, is_jumping, is_ducking] -> chèn dist2=1.0, bias=0.5
+        return [float(vec[0]), float(vec[1]), 1.0, float(vec[2]), float(vec[3]), float(vec[4]), float(vec[5]), 0.5]
+    return None
 
 
 def load_training_data():
-    """Load dữ liệu training từ database hoặc file"""
-    X = []
-    y_jump = []
-    y_duck = []
+    """Đọc dữ liệu training từ local JSONL và chuẩn hóa hình dạng đồng nhất (N, 8)."""
+    import numpy as np
 
-    # Thử load từ database trước
-    if DATABASE_AVAILABLE:
-        try:
-            conn = get_connection()
-            cursor = conn.cursor()
-            # Updated query to include distance_to_obstacle_2 (8 inputs total)
-            cursor.execute("""
-                SELECT distance_to_obstacle, obstacle_type, COALESCE(distance_to_obstacle_2, 1.0) as dist2,
-                       game_speed, dino_height, is_jumping, is_ducking,
-                       action_jump, action_duck
-                FROM training_data
-                WHERE quality_score >= 0.7
-            """)
-            rows = cursor.fetchall()
-            cursor.close()
-            conn.close()
+    samples = get_collector().load_data()
+    X, y_jump, y_duck = [], [], []
+    for sample in samples:
+        vec = _normalize_feature_vector(sample.get("inputs", []))
+        out = sample.get("outputs", {})
+        if vec is None or not isinstance(out, dict):
+            continue
+        X.append(vec)
+        y_jump.append(1 if out.get("jump", 0) else 0)
+        y_duck.append(1 if out.get("duck", 0) else 0)
 
-            for row in rows:
-                # 8 inputs: [dist1, type1, dist2, speed, height, is_jumping, is_ducking, bias]
-                X.append([
-                    row[0], row[1], row[2], row[3], row[4], row[5], row[6], 0.5
-                ])
-                y_jump.append(row[7])
-                y_duck.append(row[8])
-
-            print(f"Loaded {len(X)} samples from database")
-            return np.array(X), np.array(y_jump), np.array(y_duck)
-        except Exception as e:
-            print(f"Database error: {e}")
-    
-    # Fallback: load từ file JSON
-    try:
-        with open(get_data_path(), 'r') as f:
-            data = json.load(f)
-        
-        for sample in data:
-            X.append(sample['inputs'])
-            y_jump.append(sample['outputs']['jump'])
-            y_duck.append(sample['outputs']['duck'])
-        
-        print(f"Loaded {len(X)} samples from file")
-        return np.array(X), np.array(y_jump), np.array(y_duck)
-    except Exception as e:
-        print(f"Error loading data: {e}")
+    if not X:
         return None, None, None
+    return np.asarray(X, dtype=np.float64), np.asarray(y_jump, dtype=np.int32), np.asarray(y_duck, dtype=np.int32)
 
 
-def train_jump_model(X, y, test_size=0.2):
-    """Train model cho action nhảy"""
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=test_size, random_state=42
-    )
-    
-    # Scale dữ liệu
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_test_scaled = scaler.transform(X_test)
-    
-    # Train MLP
-    model = MLPClassifier(
-        hidden_layer_sizes=(64, 32, 16),
-        activation='relu',
-        max_iter=500,
-        random_state=42,
-        early_stopping=True,
-        validation_fraction=0.1
-    )
-    
-    model.fit(X_train_scaled, y_train)
-    
-    # Evaluate
-    train_score = model.score(X_train_scaled, y_train)
-    test_score = model.score(X_test_scaled, y_test)
-    
-    print(f"Jump Model - Train: {train_score:.4f}, Test: {test_score:.4f}")
-    
-    return model, scaler
+def _train_binary_mlp_numpy(X, y, hidden=(32, 16), epochs: int = 120, lr: float = 0.015) -> dict[str, Any]:
+    """Fallback huấn luyện MLP 2 lớp ẩn (ReLU + Sigmoid BCE) bằng NumPy thuần khi không cài scikit-learn."""
+    import numpy as np
+
+    rng = np.random.default_rng(42)
+    mean = X.mean(axis=0)
+    scale = X.std(axis=0)
+    scale = np.where(scale < 1e-8, 1.0, scale)
+    Xs = (X - mean) / scale
+
+    dims = [Xs.shape[1], *hidden, 1]
+    weights = [rng.normal(0.0, np.sqrt(2.0 / dims[i]), size=(dims[i], dims[i + 1])) for i in range(len(dims) - 1)]
+    biases = [np.zeros(dims[i + 1], dtype=np.float64) for i in range(len(dims) - 1)]
+
+    y_col = y.reshape(-1, 1).astype(np.float64)
+    n = len(Xs)
+    batch = min(64, max(8, n // 4))
+
+    for _ in range(epochs):
+        perm = rng.permutation(n)
+        for start in range(0, n, batch):
+            idx = perm[start : start + batch]
+            xb = Xs[idx]
+            yb = y_col[idx]
+
+            # Forward
+            acts = [xb]
+            pre_acts = []
+            h = xb
+            for li in range(len(weights)):
+                z = h @ weights[li] + biases[li]
+                pre_acts.append(z)
+                if li < len(weights) - 1:
+                    h = np.maximum(0.0, z)
+                else:
+                    h = 1.0 / (1.0 + np.exp(-np.clip(z, -40.0, 40.0)))
+                acts.append(h)
+
+            # Backward (BCE with sigmoid -> dZ = (p - y) / m)
+            dz = (acts[-1] - yb) / len(xb)
+            for li in range(len(weights) - 1, -1, -1):
+                dw = acts[li].T @ dz + 1e-4 * weights[li]
+                db = dz.sum(axis=0)
+                if li > 0:
+                    dh = dz @ weights[li].T
+                    dz = dh * (pre_acts[li - 1] > 0.0)
+                weights[li] -= lr * dw
+                biases[li] -= lr * db
+
+    return {
+        "n_features": int(X.shape[1]),
+        "feature_indices": list(range(int(X.shape[1]))),
+        "scaler_mean": [float(v) for v in mean.tolist()],
+        "scaler_scale": [float(v) for v in scale.tolist()],
+        "coefs": [[[float(v) for v in row] for row in w.tolist()] for w in weights],
+        "intercepts": [[float(v) for v in b.tolist()] for b in biases],
+        "activation": "relu",
+        "out_activation": "logistic",
+    }
 
 
-def train_duck_model(X, y, test_size=0.2):
-    """Train model cho action cúi"""
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=test_size, random_state=42
-    )
-    
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_test_scaled = scaler.transform(X_test)
-    
-    model = MLPClassifier(
-        hidden_layer_sizes=(64, 32, 16),
-        activation='relu',
-        max_iter=500,
-        random_state=42,
-        early_stopping=True,
-        validation_fraction=0.1
-    )
-    
-    model.fit(X_train_scaled, y_train)
-    
-    train_score = model.score(X_train_scaled, y_train)
-    test_score = model.score(X_test_scaled, y_test)
-    
-    print(f"Duck Model - Train: {train_score:.4f}, Test: {test_score:.4f}")
-    
-    return model, scaler
+def _train_binary_mlp(X, y) -> dict[str, Any]:
+    """Dùng sklearn nếu cài sẵn & đủ 2 lớp; ngược lại dùng bộ NumPy thuần."""
+    import numpy as np
+
+    unique_classes = np.unique(y)
+    if len(unique_classes) < 2 or len(X) < 30:
+        return _train_binary_mlp_numpy(X, y)
+
+    try:
+        from sklearn.neural_network import MLPClassifier
+        from sklearn.preprocessing import StandardScaler
+
+        scaler = StandardScaler()
+        Xs = scaler.fit_transform(X)
+        model = MLPClassifier(
+            hidden_layer_sizes=(64, 32, 16),
+            activation="relu",
+            max_iter=300,
+            random_state=42,
+            early_stopping=len(X) >= 100,
+            validation_fraction=0.1,
+        )
+        model.fit(Xs, y)
+        return {
+            "n_features": int(X.shape[1]),
+            "feature_indices": list(range(int(X.shape[1]))),
+            "scaler_mean": [float(v) for v in scaler.mean_.tolist()],
+            "scaler_scale": [float(v) for v in scaler.scale_.tolist()],
+            "coefs": [[[float(v) for v in row] for row in mat.tolist()] for mat in model.coefs_],
+            "intercepts": [[float(v) for v in vec.tolist()] for vec in model.intercepts_],
+            "activation": str(model.activation),
+            "out_activation": str(model.out_activation_),
+        }
+    except Exception:
+        return _train_binary_mlp_numpy(X, y)
 
 
-def save_models(jump_model, jump_scaler, duck_model, duck_scaler):
-    """Lưu models vào file"""
-    models_dir = os.path.join(os.path.dirname(__file__), '..')
-    
-    with open(os.path.join(models_dir, 'jump_model.pkl'), 'wb') as f:
-        pickle.dump({'model': jump_model, 'scaler': jump_scaler}, f)
-    
-    with open(os.path.join(models_dir, 'duck_model.pkl'), 'wb') as f:
-        pickle.dump({'model': duck_model, 'scaler': duck_scaler}, f)
-    
-    print("Models saved successfully!")
+def train_supervised() -> tuple[bool, str]:
+    """Huấn luyện mô hình Jump & Duck và xuất trực tiếp sang JSON an toàn trong User Data Dir."""
+    X, y_jump, y_duck = load_training_data()
+    if X is None or len(X) < 20:
+        return False, "Chưa đủ dữ liệu (cần ít nhất 20 mẫu từ chế độ PVE/PVP)."
+
+    jump_spec = _train_binary_mlp(X, y_jump)
+    duck_spec = _train_binary_mlp(X, y_duck)
+
+    out_path: Path = get_user_file("models", "supervised_mlp.json")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"format": "dinoracer_mlp_v1", "jump": jump_spec, "duck": duck_spec}, f)
+
+    clear_ai_model_cache()
+    return True, f"Huấn luyện thành công trên {len(X)} mẫu và đã lưu model!"
+
+
+def get_data_stats() -> dict[str, Any]:
+    return get_collector().get_data_stats()
 
 
 def load_models():
-    """Load models từ file"""
-    models_dir = os.path.join(os.path.dirname(__file__), '..')
-    
-    try:
-        with open(os.path.join(models_dir, 'jump_model.pkl'), 'rb') as f:
-            jump_data = pickle.load(f)
-        
-        with open(os.path.join(models_dir, 'duck_model.pkl'), 'rb') as f:
-            duck_data = pickle.load(f)
-        
-        return jump_data, duck_data
-    except:
-        return None, None
-
-
-def predict_action(jump_model, jump_scaler, duck_model, duck_scaler, inputs):
-    """
-    Dự đoan action tu inputs
-    inputs: [dist1, type1, dist2, speed, height, is_jumping, is_ducking, bias] (8 values)
-    Supervised model chi can 6 features: [dist1, type1, speed, height, is_jumping, is_ducking]
-    """
-    # Chi dung 6 features cho supervised (bo dist2 va bias)
-    supervised_inputs = [inputs[0], inputs[1], inputs[3], inputs[4], inputs[5], inputs[6]]
-    inputs_arr = np.array(supervised_inputs).reshape(1, -1)
-    inputs_scaled = jump_scaler.transform(inputs_arr)
-
-    # Predict
-    jump_prob = jump_model.predict_proba(inputs_scaled)[0][1]
-    duck_prob = duck_model.predict_proba(inputs_scaled)[0][1]
-
-    # Return action (jump, duck)
-    return (1 if jump_prob > 0.5 else 0, 1 if duck_prob > 0.5 else 0, jump_prob, duck_prob)
-
-
-def train_supervised():
-    """Train AI từ dữ liệu đã thu thập"""
-    print("=" * 50)
-    print("SUPERVISED LEARNING TRAINING")
-    print("=" * 50)
-    
-    # Load data
-    print("\nLoading training data...")
-    X, y_jump, y_duck = load_training_data()
-    
-    if X is None or len(X) < 10:
-        print("Not enough data to train!")
-        return False
-    
-    print(f"Total samples: {len(X)}")
-    print(f"Jump samples: {sum(y_jump)} ({sum(y_jump)/len(y_jump)*100:.1f}%)")
-    print(f"Duck samples: {sum(y_duck)} ({sum(y_duck)/len(y_duck)*100:.1f}%)")
-    
-    # Train jump model
-    print("\nTraining Jump Model...")
-    jump_model, jump_scaler = train_jump_model(X, y_jump)
-    
-    # Train duck model
-    print("\nTraining Duck Model...")
-    duck_model, duck_scaler = train_duck_model(X, y_duck)
-    
-    # Save models
-    print("\nSaving models...")
-    save_models(jump_model, jump_scaler, duck_model, duck_scaler)
-    
-    print("\n" + "=" * 50)
-    print("TRAINING COMPLETE!")
-    print("=" * 50)
-    
-    return True
-
-
-def get_data_stats():
-    """Lấy thống kê dữ liệu training"""
-    if DATABASE_AVAILABLE:
-        try:
-            total = get_training_data_count()
-            human = get_training_data_count("human")
-            ai = get_training_data_count("ai")
-            return {"total": total, "human": human, "ai": ai, "source": "database"}
-        except:
-            pass
-    
-    # Fallback to file
-    try:
-        with open(get_data_path(), 'r') as f:
-            data = json.load(f)
-        
-        human = sum(1 for d in data if d.get("source") == "human")
-        ai = sum(1 for d in data if d.get("source") == "ai")
-        
-        return {"total": len(data), "human": human, "ai": ai, "source": "file"}
-    except:
-        return {"total": 0, "human": 0, "ai": 0}
-
-
-if __name__ == "__main__":
-    # Test training
-    train_supervised()
-    
-    # Test prediction
-    print("\nTesting prediction...")
-    jump_data, duck_data = load_models()
-    
-    if jump_data and duck_data:
-        # Test với một input mẫu
-        test_input = [0.3, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.5]  # dist1, type1, dist2, speed, height, is_jumping, is_ducking, bias
-        action = predict_action(
-            jump_data['model'], jump_data['scaler'],
-            duck_data['model'], duck_data['scaler'],
-            test_input
-        )
-        print(f"Test input: {test_input}")
-        print(f"Predicted action: Jump={action[0]}, Duck={action[1]}")
-        print(f"Probabilities: Jump={action[2]:.3f}, Duck={action[3]:.3f}")
-    else:
-        print("No trained models found!")
+    """Tương thích caller cũ: trả về (jump_mlp, duck_mlp) từ JSON an toàn."""
+    return load_supervised_json_models()

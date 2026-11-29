@@ -4,44 +4,33 @@ __pycache__/
 *$py.class
 *.so
 .Python
-*.egg
-*.egg-info/
-dist/
-build/
-eggs/
-.eggs/
-
-# Virtual environment
 venv/
 .venv/
 env/
-.env/
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# Logs & cache
-*.log
 .pytest_cache/
-.coverage
-htmlcov/
 
-# Environment variables (chứa thông tin nhạy cảm)
+# Build & Packaging outputs
+build/web/
+build/work/
+dist/
+*.egg-info/
+
+# Local secrets & IDE
 .env
 .env.local
+.vscode/
+.idea/
+.claude/
 
-# DinoRacer - Generated files
-best_genome.pkl
+# Runtime save files & developer training artifacts
 highscore.json
-
-# Docs - Chỉ đọc local, không đẩy lên git
-docs/
-DinoRacer.zip
+achievements.json
+training_data.json
+training_data.jsonl
+best_genome.pkl
+jump_model.pkl
+duck_model.pkl
+checkpoints/
+models/
+.dinoracer_data/
+check.txt

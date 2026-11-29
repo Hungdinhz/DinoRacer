@@ -1,254 +1,311 @@
 """
-Achievements System - Hệ thống thành tựu trong game
+Achievements System - Hệ thống 17 thành tựu Offline-First lưu trong User Data Dir.
+Hỗ trợ song ngữ VI/EN, dùng mã huy hiệu gọn (không dùng Unicode emoji bị lỗi ô vuông trên SDL_ttf).
 """
+from __future__ import annotations
+
 import json
 import os
-import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+from src.i18n import get_language
+from src.paths import get_user_file
 
-# Định nghĩa các thành tựu
-ACHIEVEMENTS = {
+ACHIEVEMENTS: dict[str, dict[str, Any]] = {
     # Score achievements
     "score_100": {
-        "name": "Beginner Runner",
-        "description": "Score 100 points",
-        "icon": "🏃",
-        "requirement": {"type": "score", "value": 100}
+        "name_en": "Beginner Runner",
+        "name_vi": "Tân Binh Tốc Độ",
+        "desc_en": "Score 100 points in a run",
+        "desc_vi": "Đạt 100 điểm trong một ván",
+        "badge": "100",
+        "color": (120, 210, 120),
+        "requirement": {"type": "score", "value": 100},
     },
     "score_500": {
-        "name": "Intermediate Runner", 
-        "description": "Score 500 points",
-        "icon": "🏅",
-        "requirement": {"type": "score", "value": 500}
+        "name_en": "Intermediate Runner",
+        "name_vi": "Chiến Binh Đường Đua",
+        "desc_en": "Score 500 points in a run",
+        "desc_vi": "Đạt 500 điểm trong một ván",
+        "badge": "500",
+        "color": (80, 190, 255),
+        "requirement": {"type": "score", "value": 500},
     },
     "score_1000": {
-        "name": "Expert Runner",
-        "description": "Score 1000 points",
-        "icon": "🥇",
-        "requirement": {"type": "score", "value": 1000}
+        "name_en": "Expert Runner",
+        "name_vi": "Chuyên Gia Khủng Long",
+        "desc_en": "Score 1000 points in a run",
+        "desc_vi": "Đạt 1000 điểm trong một ván",
+        "badge": "1K",
+        "color": (255, 190, 60),
+        "requirement": {"type": "score", "value": 1000},
     },
     "score_5000": {
-        "name": "Master Runner",
-        "description": "Score 5000 points",
-        "icon": "👑",
-        "requirement": {"type": "score", "value": 5000}
+        "name_en": "Master Runner",
+        "name_vi": "Huyền Thoại Tốc Độ",
+        "desc_en": "Score 5000 points in Endless",
+        "desc_vi": "Đạt 5000 điểm ở chế độ Vô Tận",
+        "badge": "5K",
+        "color": (255, 110, 220),
+        "requirement": {"type": "score", "value": 5000},
     },
-    
     # Obstacles passed
     "obstacles_50": {
-        "name": "Dodger",
-        "description": "Pass 50 obstacles",
-        "icon": "🎯",
-        "requirement": {"type": "obstacles", "value": 50}
+        "name_en": "Dodger",
+        "name_vi": "Người Né Đòn",
+        "desc_en": "Dodge 50 obstacles total",
+        "desc_vi": "Vượt tổng cộng 50 chướng ngại vật",
+        "badge": "D50",
+        "color": (130, 220, 170),
+        "requirement": {"type": "obstacles", "value": 50},
     },
     "obstacles_200": {
-        "name": "Expert Dodger",
-        "description": "Pass 200 obstacles",
-        "icon": "⭐",
-        "requirement": {"type": "obstacles", "value": 200}
+        "name_en": "Expert Dodger",
+        "name_vi": "Bậc Thầy Nhảy Né",
+        "desc_en": "Dodge 200 obstacles total",
+        "desc_vi": "Vượt tổng cộng 200 chướng ngại vật",
+        "badge": "D200",
+        "color": (90, 200, 255),
+        "requirement": {"type": "obstacles", "value": 200},
     },
     "obstacles_500": {
-        "name": "Dodge Master",
-        "description": "Pass 500 obstacles",
-        "icon": "🌟",
-        "requirement": {"type": "obstacles", "value": 500}
+        "name_en": "Dodge Master",
+        "name_vi": "Thần Né Vật Cản",
+        "desc_en": "Dodge 500 obstacles total",
+        "desc_vi": "Vượt tổng cộng 500 chướng ngại vật",
+        "badge": "D500",
+        "color": (255, 205, 70),
+        "requirement": {"type": "obstacles", "value": 500},
     },
-    
     # Games played
     "games_10": {
-        "name": "Regular Player",
-        "description": "Play 10 games",
-        "icon": "🎮",
-        "requirement": {"type": "games", "value": 10}
+        "name_en": "Regular Player",
+        "name_vi": "Người Chơi Quen Thuộc",
+        "desc_en": "Complete 10 games",
+        "desc_vi": "Hoàn thành 10 ván chơi",
+        "badge": "G10",
+        "color": (160, 210, 255),
+        "requirement": {"type": "games", "value": 10},
     },
     "games_50": {
-        "name": "Dedicated Player",
-        "description": "Play 50 games",
-        "icon": "🎰",
-        "requirement": {"type": "games", "value": 50}
+        "name_en": "Dedicated Player",
+        "name_vi": "Đam Mê Bất Tận",
+        "desc_en": "Complete 50 games",
+        "desc_vi": "Hoàn thành 50 ván chơi",
+        "badge": "G50",
+        "color": (255, 180, 90),
+        "requirement": {"type": "games", "value": 50},
     },
     "games_100": {
-        "name": "Game Enthusiast",
-        "description": "Play 100 games",
-        "icon": "🎲",
-        "requirement": {"type": "games", "value": 100}
+        "name_en": "Game Enthusiast",
+        "name_vi": "Cựu Binh DinoRacer",
+        "desc_en": "Complete 100 games",
+        "desc_vi": "Hoàn thành 100 ván chơi",
+        "badge": "G100",
+        "color": (255, 130, 170),
+        "requirement": {"type": "games", "value": 100},
     },
-    
-    # Training data
+    # Training data (AI Lab / PVE)
     "data_100": {
-        "name": "Data Collector",
-        "description": "Collect 100 training samples",
-        "icon": "📊",
-        "requirement": {"type": "data", "value": 100}
+        "name_en": "Data Collector",
+        "name_vi": "Nhà Thu Thập Dữ Liệu",
+        "desc_en": "Record 100 AI training samples",
+        "desc_vi": "Thu thập 100 mẫu huấn luyện AI",
+        "badge": "AI1",
+        "color": (120, 230, 220),
+        "requirement": {"type": "data", "value": 100},
     },
     "data_1000": {
-        "name": "Data Master",
-        "description": "Collect 1000 training samples",
-        "icon": "📈",
-        "requirement": {"type": "data", "value": 1000}
+        "name_en": "Data Master",
+        "name_vi": "Kỹ Sư Dữ Liệu AI",
+        "desc_en": "Record 1000 AI training samples",
+        "desc_vi": "Thu thập 1000 mẫu huấn luyện AI",
+        "badge": "AI2",
+        "color": (100, 180, 255),
+        "requirement": {"type": "data", "value": 1000},
     },
     "data_10000": {
-        "name": "Big Data Expert",
-        "description": "Collect 10000 training samples",
-        "icon": "🏆",
-        "requirement": {"type": "data", "value": 10000}
+        "name_en": "Big Data Expert",
+        "name_vi": "Chuyên Gia Big Data",
+        "desc_en": "Record 10000 AI training samples",
+        "desc_vi": "Thu thập 10000 mẫu huấn luyện AI",
+        "badge": "AI3",
+        "color": (210, 140, 255),
+        "requirement": {"type": "data", "value": 10000},
     },
-    
-    # Time attack
+    # Time Attack
     "time_attack_20": {
-        "name": "Speed Demon",
-        "description": "Pass 20 obstacles in Time Attack",
-        "icon": "⚡",
-        "requirement": {"type": "time_attack", "value": 20}
+        "name_en": "Speed Demon",
+        "name_vi": "Ác Quỷ Tốc Độ",
+        "desc_en": "Pass 20 obstacles in Time Attack",
+        "desc_vi": "Vượt 20 vật cản trong Đua Thời Gian",
+        "badge": "T20",
+        "color": (255, 215, 80),
+        "requirement": {"type": "time_attack", "value": 20},
     },
     "time_attack_50": {
-        "name": "Time Lord",
-        "description": "Pass 50 obstacles in Time Attack",
-        "icon": "⏰",
-        "requirement": {"type": "time_attack", "value": 50}
+        "name_en": "Time Lord",
+        "name_vi": "Chúa Tể Thời Gian",
+        "desc_en": "Pass 50 obstacles in Time Attack",
+        "desc_vi": "Vượt 50 vật cản trong Đua Thời Gian",
+        "badge": "T50",
+        "color": (255, 130, 60),
+        "requirement": {"type": "time_attack", "value": 50},
     },
-    
-    # Special
+    # PVE Win Streak
     "win_streak_5": {
-        "name": "On Fire",
-        "description": "Win 5 games in a row",
-        "icon": "🔥",
-        "requirement": {"type": "streak", "value": 5}
+        "name_en": "On Fire",
+        "name_vi": "Chuỗi Thắng Rực Lửa",
+        "desc_en": "Win 5 PVE matches in a row",
+        "desc_vi": "Thắng 5 trận PVE liên tiếp",
+        "badge": "W5",
+        "color": (255, 120, 70),
+        "requirement": {"type": "streak", "value": 5},
     },
     "win_streak_10": {
-        "name": "Unstoppable",
-        "description": "Win 10 games in a row",
-        "icon": "💥",
-        "requirement": {"type": "streak", "value": 10}
+        "name_en": "Unstoppable",
+        "name_vi": "Bất Khả Chiến Bại",
+        "desc_en": "Win 10 PVE matches in a row",
+        "desc_vi": "Thắng 10 trận PVE liên tiếp",
+        "badge": "W10",
+        "color": (255, 70, 120),
+        "requirement": {"type": "streak", "value": 10},
     },
 }
 
 
-def get_achievements_file():
-    """Lấy đường dẫn file achievements"""
-    from pathlib import Path
-    return str(Path(__file__).parent.parent / 'achievements.json')
+def _localize_achievement(aid: str, ach: dict[str, Any]) -> dict[str, Any]:
+    lang = get_language()
+    name = ach["name_vi"] if lang == "vi" else ach["name_en"]
+    desc = ach["desc_vi"] if lang == "vi" else ach["desc_en"]
+    return {
+        "id": aid,
+        "name": name,
+        "description": desc,
+        "badge": ach.get("badge", "★"),
+        "icon": ach.get("badge", "*"),
+        "color": ach.get("color", (255, 215, 0)),
+        "requirement": ach.get("requirement", {}),
+    }
+
+
+def get_achievements_file() -> Path:
+    """Đường dẫn file achievements trong thư mục User Data."""
+    return get_user_file("achievements.json")
 
 
 class Achievements:
-    """Quản lý thành tựu"""
-    
-    def __init__(self):
-        self.achievements = {}
-        self.unlocked = set()
+    """Quản lý trạng thái thành tựu (ghi atomic an toàn)."""
+
+    def __init__(self) -> None:
+        self.achievements: dict[str, Any] = {}
+        self.unlocked: set[str] = set()
         self.load()
-    
-    def load(self):
-        """Load achievements từ file"""
+
+    def load(self) -> None:
         path = get_achievements_file()
         try:
-            if os.path.exists(path):
-                with open(path, 'r', encoding='utf-8') as f:
+            if path.exists():
+                with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    self.achievements = data.get('achievements', {})
-                    self.unlocked = set(data.get('unlocked', []))
-        except Exception as e:
-            logger.error(f"Error loading achievements: {e}")
-    
-    def save(self):
-        """Lưu achievements vào file"""
+                    self.achievements = data.get("achievements", {})
+                    self.unlocked = set(data.get("unlocked", []))
+        except (OSError, json.JSONDecodeError, TypeError):
+            self.achievements = {}
+            self.unlocked = set()
+
+    def save(self) -> None:
         path = get_achievements_file()
+        tmp = path.with_suffix(".json.tmp")
         try:
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump({
-                    'achievements': self.achievements,
-                    'unlocked': list(self.unlocked)
-                }, f, indent=2)
-        except Exception as e:
-            logger.error(f"Error saving achievements: {e}")
-    
-    def unlock(self, achievement_id):
-        """Mở khóa thành tựu"""
-        if achievement_id not in self.unlocked:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "achievements": self.achievements,
+                        "unlocked": sorted(self.unlocked),
+                    },
+                    f,
+                    indent=2,
+                    ensure_ascii=False,
+                )
+                f.flush()
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+    def unlock(self, achievement_id: str) -> bool:
+        if achievement_id in ACHIEVEMENTS and achievement_id not in self.unlocked:
             self.unlocked.add(achievement_id)
             self.achievements[achievement_id] = {
-                'unlocked_at': self.get_timestamp(),
-                **ACHIEVEMENTS.get(achievement_id, {})
+                "unlocked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
             self.save()
             return True
         return False
-    
-    def get_timestamp(self):
-        """Lấy thời gian hiện tại"""
-        from datetime import datetime
-        return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    
-    def check_and_unlock(self, stats):
-        """
-        Kiểm tra và mở khóa achievements dựa trên stats
-        stats: dict chứa score, obstacles, games, data, time_attack, streak
-        """
-        newly_unlocked = []
-        
+
+    def check_and_unlock(self, stats: dict[str, int]) -> list[dict[str, Any]]:
+        newly_unlocked: list[dict[str, Any]] = []
         for aid, ach in ACHIEVEMENTS.items():
             if aid in self.unlocked:
                 continue
-            
-            req = ach.get('requirement', {})
-            req_type = req.get('type')
-            req_value = req.get('value', 0)
+            req = ach.get("requirement", {})
+            req_type = req.get("type")
+            req_value = req.get("value", 0)
             current_value = stats.get(req_type, 0)
-            
             if current_value >= req_value:
                 if self.unlock(aid):
-                    newly_unlocked.append(ach)
-        
+                    newly_unlocked.append(_localize_achievement(aid, ach))
         return newly_unlocked
-    
-    def get_all_achievements(self):
-        """Lấy tất cả achievements"""
-        result = []
+
+    def get_all_achievements(self) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
         for aid, ach in ACHIEVEMENTS.items():
-            result.append({
-                'id': aid,
-                'name': ach['name'],
-                'description': ach['description'],
-                'icon': ach['icon'],
-                'unlocked': aid in self.unlocked,
-                'unlocked_at': self.achievements.get(aid, {}).get('unlocked_at')
-            })
+            item = _localize_achievement(aid, ach)
+            item["unlocked"] = aid in self.unlocked
+            item["unlocked_at"] = self.achievements.get(aid, {}).get("unlocked_at")
+            result.append(item)
         return result
-    
-    def get_unlocked_count(self):
-        """Số achievements đã mở khóa"""
+
+    def get_unlocked_count(self) -> int:
         return len(self.unlocked)
-    
-    def get_total_count(self):
-        """Tổng số achievements"""
+
+    def get_total_count(self) -> int:
         return len(ACHIEVEMENTS)
 
 
-# Singleton
-_achievements = None
+_achievements: Achievements | None = None
 
 
-def get_achievements():
-    """Lấy instance của Achievements"""
+def get_achievements() -> Achievements:
     global _achievements
     if _achievements is None:
         _achievements = Achievements()
     return _achievements
 
 
-def check_achievements(score=0, obstacles=0, games=0, data=0, time_attack=0, streak=0):
-    """Hàm tiện ích để kiểm tra achievements"""
+def reset_achievements_cache() -> None:
+    """Dùng cho unit test khi đổi DINORACER_DATA_DIR."""
+    global _achievements
+    _achievements = None
+
+
+def check_achievements(
+    score: int = 0,
+    obstacles: int = 0,
+    games: int = 0,
+    data: int = 0,
+    time_attack: int = 0,
+    streak: int = 0,
+) -> list[dict[str, Any]]:
     stats = {
-        'score': score,
-        'obstacles': obstacles,
-        'games': games,
-        'data': data,
-        'time_attack': time_attack,
-        'streak': streak
+        "score": score,
+        "obstacles": obstacles,
+        "games": games,
+        "data": data,
+        "time_attack": time_attack,
+        "streak": streak,
     }
-    
-    ach = get_achievements()
-    return ach.check_and_unlock(stats)
+    return get_achievements().check_and_unlock(stats)

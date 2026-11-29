@@ -1,0 +1,9 @@
+# Thư viện dành cho lập trình viên: AI Lab Training, tối ưu tài nguyên, kiểm thử và đóng gói
+-r requirements.txt
+neat-python>=1.0.0
+numpy>=1.24.0
+pillow>=10.0.0
+pyinstaller>=6.0.0
+pygbag>=0.9.2
+soundfile>=0.12.1
+pytest>=8.0.0

@@ -1,441 +1,174 @@
 """
-Touch Controls Handler - Xử lý cảm ứng cho mobile/tablet
-Hỗ trợ: tap to jump, swipe up to jump, swipe down to duck
+Touch Controls - Hệ thống điều khiển cảm ứng đa chạm chuẩn cho Mobile / Web / Tablet.
+Không dùng thread rời, không crash tuple, ánh xạ tọa độ chuẩn qua DisplayManager 1280x720.
+Hỗ trợ nút DUCK (giữ), JUMP (chạm/giữ), SWORD (khi có kiếm) và PAUSE.
 """
+from __future__ import annotations
+
 import pygame
-from typing import Optional, Tuple, Callable, List, Dict
-from dataclasses import dataclass, field
-import time
+from typing import Optional, Tuple
 
-
-@dataclass
-class TouchEvent:
-    """Sự kiện chạm"""
-    touch_id: int
-    position: Tuple[int, int]
-    start_position: Tuple[int, int]
-    event_type: str  # 'tap', 'swipe_up', 'swipe_down', 'hold', 'release'
-    timestamp: float = field(default_factory=time.time)
-    duration: float = 0.0
-
-
-class TouchHandler:
-    """
-    Xử lý touch controls cho game.
-    Hỗ trợ:
-    - Tap: Nhảy
-    - Swipe up: Nhảy
-    - Swipe down: Cúi
-    - Hold: Nhảy cao hơn (giữ tay)
-    """
-
-    def __init__(self, screen_width: int, screen_height: int):
-        self.screen_width = screen_width
-        self.screen_height = screen_height
-
-        # Touch tracking
-        self.active_touches: Dict[int, Tuple[int, int, float]] = {}
-        self.last_tap_position: Optional[Tuple[int, int]] = None
-
-        # Swipe detection
-        self.swipe_threshold: int = 50  # pixels
-        self.swipe_time_threshold: float = 0.5  # seconds
-        self.tap_time_threshold: float = 0.2  # seconds
-
-        # Jump/Duck zones (divide screen)
-        self.jump_zone_height: int = screen_height // 2
-
-        # Callbacks
-        self.on_jump: Optional[Callable[[], None]] = None
-        self.on_jump_release: Optional[Callable[[], None]] = None
-        self.on_duck: Optional[Callable[[bool], None]] = None
-
-        # Visual feedback
-        self.show_touch_indicators: bool = True
-        self.touch_points: List[Tuple[int, int, float, Tuple[int, int, int]]] = []
-
-        # Enable touch
-        self.enabled: bool = True
-
-        # Debug
-        self.debug_mode: bool = False
-
-    def update_screen_size(self, width: int, height: int):
-        """Cập nhật kích thước màn hình"""
-        self.screen_width = width
-        self.screen_height = height
-        self.jump_zone_height = height // 2
-
-    def handle_event(self, event: pygame.event.Event) -> Optional[TouchEvent]:
-        """
-        Xử lý pygame event và trả về TouchEvent nếu có action.
-        """
-        if not self.enabled:
-            return None
-
-        if event.type == pygame.FINGERDOWN:
-            return self._handle_finger_down(event)
-        elif event.type == pygame.FINGERUP:
-            return self._handle_finger_up(event)
-        elif event.type == pygame.FINGERMOTION:
-            return self._handle_finger_motion(event)
-
-        # Mouse events for testing on desktop
-        elif event.type == pygame.MOUSEBUTTONDOWN:
-            return self._handle_mouse_down(event)
-        elif event.type == pygame.MOUSEBUTTONUP:
-            return self._handle_mouse_up(event)
-
-        return None
-
-    def _handle_finger_down(self, event: pygame.event.Event) -> Optional[TouchEvent]:
-        """Xử lý khi ngón tay chạm vào màn hình"""
-        # Get touch position
-        finger_x = event.x * self.screen_width
-        finger_y = event.y * self.screen_height
-        pos = (int(finger_x), int(finger_y))
-
-        # Store touch
-        self.active_touches[event.finger_id] = (pos[0], pos[1], time.time())
-
-        # Add visual indicator
-        if self.show_touch_indicators:
-            self.touch_points.append((pos[0], pos[1], time.time(), (0, 255, 0)))
-
-        # Determine action based on position
-        touch_event = self._process_tap_or_swipe_start(event.finger_id, pos)
-        return touch_event
-
-    def _handle_finger_up(self, event: pygame.event.Event) -> Optional[TouchEvent]:
-        """Xử lý khi ngón tay rời màn hình"""
-        if event.finger_id not in self.active_touches:
-            return None
-
-        start_pos, start_time = self.active_touches[event.finger_id][:2]
-        end_x = event.x * self.screen_width
-        end_y = event.y * self.screen_height
-        end_pos = (int(end_x), int(end_y))
-
-        duration = time.time() - start_time
-
-        # Process release
-        touch_event = self._process_release(event.finger_id, start_pos, end_pos, duration)
-
-        # Remove touch
-        del self.active_touches[event.finger_id]
-
-        # Add visual indicator
-        if self.show_touch_indicators:
-            self.touch_points.append((end_pos[0], end_pos[1], time.time(), (255, 0, 0)))
-
-        return touch_event
-
-    def _handle_finger_motion(self, event: pygame.event.Event) -> Optional[TouchEvent]:
-        """Xử lý khi ngón tay di chuyển trên màn hình"""
-        if event.finger_id not in self.active_touches:
-            return None
-
-        start_pos, start_time = self.active_touches[event.finger_id][:2]
-        current_x = event.x * self.screen_width
-        current_y = event.y * self.screen_height
-        current_pos = (int(current_x), int(current_y))
-
-        # Update position
-        self.active_touches[event.finger_id] = (current_pos[0], current_pos[1], start_time)
-
-        # Check for swipe
-        dx = current_pos[0] - start_pos[0]
-        dy = current_pos[1] - start_pos[1]
-
-        if abs(dy) > self.swipe_threshold:
-            if dy < 0:  # Swipe up
-                touch_event = TouchEvent(
-                    touch_id=event.finger_id,
-                    position=current_pos,
-                    start_position=start_pos,
-                    event_type='swipe_up'
-                )
-                # Add visual
-                if self.show_touch_indicators:
-                    self.touch_points.append((current_pos[0], current_pos[1], time.time(), (0, 255, 255)))
-                return touch_event
-            else:  # Swipe down
-                touch_event = TouchEvent(
-                    touch_id=event.finger_id,
-                    position=current_pos,
-                    start_position=start_pos,
-                    event_type='swipe_down'
-                )
-                # Add visual
-                if self.show_touch_indicators:
-                    self.touch_points.append((current_pos[0], current_pos[1], time.time(), (255, 255, 0)))
-                return touch_event
-
-        return None
-
-    def _handle_mouse_down(self, event: pygame.event.Event) -> Optional[TouchEvent]:
-        """Xử lý mouse click (desktop testing)"""
-        pos = event.pos
-
-        # Simulate touch
-        self.active_touches[0] = (pos[0], pos[1], time.time())
-
-        if self.show_touch_indicators:
-            self.touch_points.append((pos[0], pos[1], time.time(), (0, 255, 0)))
-
-        return self._process_tap_or_swipe_start(0, pos)
-
-    def _handle_mouse_up(self, event: pygame.event.Event) -> Optional[TouchEvent]:
-        """Xử lý mouse release (desktop testing)"""
-        if 0 not in self.active_touches:
-            return None
-
-        start_pos, start_time = self.active_touches[0][:2]
-        end_pos = event.pos
-        duration = time.time() - start_time
-
-        touch_event = self._process_release(0, start_pos, end_pos, duration)
-
-        del self.active_touches[0]
-
-        if self.show_touch_indicators:
-            self.touch_points.append((end_pos[0], end_pos[1], time.time(), (255, 0, 0)))
-
-        return touch_event
-
-    def _process_tap_or_swipe_start(self, touch_id: int, pos: Tuple[int, int]) -> Optional[TouchEvent]:
-        """Xử lý tap hoặc bắt đầu swipe"""
-        # Upper half = jump zone
-        if pos[1] < self.jump_zone_height:
-            if self.on_jump:
-                self.on_jump()
-
-            return TouchEvent(
-                touch_id=touch_id,
-                position=pos,
-                start_position=pos,
-                event_type='tap'
-            )
-        else:
-            # Lower half = duck zone
-            if self.on_duck:
-                self.on_duck(True)
-
-            return TouchEvent(
-                touch_id=touch_id,
-                position=pos,
-                start_position=pos,
-                event_type='tap'
-            )
-
-    def _process_release(self, touch_id: int, start_pos: Tuple[int, int],
-                        end_pos: Tuple[int, int], duration: float) -> Optional[TouchEvent]:
-        """Xử lý khi thả ngón tay"""
-        # Stop ducking
-        if self.on_duck:
-            self.on_duck(False)
-
-        # Stop jump hold
-        if self.on_jump_release:
-            self.on_jump_release()
-
-        # Check if it was a quick tap
-        if duration < self.tap_time_threshold:
-            return TouchEvent(
-                touch_id=touch_id,
-                position=end_pos,
-                start_position=start_pos,
-                event_type='release',
-                duration=duration
-            )
-
-        return None
-
-    def update(self):
-        """Update visual indicators"""
-        current_time = time.time()
-        # Remove old touch points (older than 0.5 seconds)
-        self.touch_points = [
-            (x, y, t, color) for x, y, t, color in self.touch_points
-            if current_time - t < 0.5
-        ]
-
-    def draw(self, screen: pygame.Surface):
-        """Vẽ touch indicators"""
-        if not self.show_touch_indicators:
-            return
-
-        current_time = time.time()
-        for x, y, t, color in self.touch_points:
-            # Fade out effect
-            age = current_time - t
-            alpha = max(0, int(255 * (1 - age / 0.5)))
-
-            # Draw circle
-            radius = 30
-            surf = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
-            pygame.draw.circle(surf, (*color, alpha), (radius, radius), radius - 2)
-            pygame.draw.circle(surf, (*color, alpha), (radius, radius), radius - 2, 2)
-            screen.blit(surf, (x - radius, y - radius))
-
-    def get_debug_info(self) -> str:
-        """Lấy thông tin debug"""
-        return (
-            f"Touch Enabled: {self.enabled}\n"
-            f"Active Touches: {len(self.active_touches)}\n"
-            f"Jump Zone: 0-{self.jump_zone_height}\n"
-            f"Duck Zone: {self.jump_zone_height}-{self.screen_height}"
-        )
+from config.settings import SCREEN_WIDTH, SCREEN_HEIGHT
+from src.display_manager import get_display_manager
+from src.i18n import t
+from src.paths import is_web
+from src.storage import get_settings
+from src.utils import get_cached_font
 
 
 class TouchButton:
-    """Nút bấm cảm ứng cho game"""
+    """Nút ảo trên màn hình theo dõi riêng từng finger_id (hoặc chuột trái)."""
 
-    def __init__(self, x: int, y: int, width: int, height: int,
-                 text: str = "", color: Tuple[int, int, int] = (100, 100, 100),
-                 hover_color: Tuple[int, int, int] = (150, 150, 150),
-                 text_color: Tuple[int, int, int] = (255, 255, 255),
-                 on_click: Optional[Callable[[], None]] = None,
-                 icon: Optional[pygame.Surface] = None):
-        self.rect = pygame.Rect(x, y, width, height)
-        self.text = text
-        self.color = color
-        self.hover_color = hover_color
-        self.text_color = text_color
-        self.on_click = on_click
-        self.icon = icon
+    def __init__(self, rect: pygame.Rect, label_key: str, base_color: Tuple[int, int, int]) -> None:
+        self.rect = rect
+        self.label_key = label_key
+        self.base_color = base_color
+        self.active_pointers: set[int | str] = set()
+        self.visible: bool = True
 
-        # State
-        self.is_pressed = False
-        self.is_hovered = False
+    @property
+    def is_pressed(self) -> bool:
+        return bool(self.active_pointers)
 
-    def handle_event(self, event: pygame.event.Event) -> bool:
-        """Xử lý event, trả về True nếu nút được bấm"""
-        if event.type == pygame.FINGERDOWN:
-            pos = (int(event.x * pygame.display.get_surface().get_width()),
-                   int(event.y * pygame.display.get_surface().get_height()))
-            if self.rect.collidepoint(pos):
-                self.is_pressed = True
-                if self.on_click:
-                    self.on_click()
-                return True
+    def press(self, pointer_id: int | str) -> bool:
+        was = self.is_pressed
+        self.active_pointers.add(pointer_id)
+        return not was
 
-        elif event.type == pygame.FINGERUP:
-            if self.is_pressed:
-                self.is_pressed = False
-                return True
-
-        elif event.type == pygame.MOUSEBUTTONDOWN:
-            if self.rect.collidepoint(event.pos):
-                self.is_pressed = True
-                if self.on_click:
-                    self.on_click()
-                return True
-
-        elif event.type == pygame.MOUSEBUTTONUP:
-            self.is_pressed = False
-
+    def release(self, pointer_id: int | str) -> bool:
+        if pointer_id in self.active_pointers:
+            self.active_pointers.discard(pointer_id)
+            return not self.is_pressed
         return False
 
-    def update(self):
-        """Update trạng thái"""
-        if pygame.mouse.get_focused():
-            self.is_hovered = self.rect.collidepoint(pygame.mouse.get_pos())
-        else:
-            self.is_hovered = False
+    def clear(self) -> None:
+        self.active_pointers.clear()
 
-    def draw(self, screen: pygame.Surface, font: Optional[pygame.font.Font] = None):
-        """Vẽ nút"""
-        # Determine color
-        color = self.hover_color if (self.is_hovered or self.is_pressed) else self.color
+    def draw(self, screen: pygame.Surface, badge_text: Optional[str] = None) -> None:
+        if not self.visible:
+            return
+        alpha = 185 if self.is_pressed else 105
+        surf = pygame.Surface((self.rect.width, self.rect.height), pygame.SRCALPHA)
+        r, g, b = self.base_color
+        fill = (min(255, r + 40), min(255, g + 40), min(255, b + 40), alpha) if self.is_pressed else (r, g, b, alpha)
+        pygame.draw.rect(surf, fill, surf.get_rect(), border_radius=18)
+        pygame.draw.rect(surf, (255, 255, 255, 210 if self.is_pressed else 140), surf.get_rect(), 3, border_radius=18)
+        screen.blit(surf, self.rect.topleft)
 
-        # Draw button
-        pygame.draw.rect(screen, color, self.rect, border_radius=10)
-
-        # Draw border
-        border_color = (255, 215, 0) if self.is_pressed else (200, 200, 200)
-        pygame.draw.rect(screen, border_color, self.rect, 2, border_radius=10)
-
-        # Draw icon or text
-        if self.icon:
-            icon_rect = self.icon.get_rect(center=self.rect.center)
-            screen.blit(self.icon, icon_rect)
-        elif self.text and font:
-            text_surf = font.render(self.text, True, self.text_color)
-            text_rect = text_surf.get_rect(center=self.rect.center)
-            screen.blit(text_surf, text_rect)
+        font = get_cached_font("vn", 22, bold=True)
+        label = badge_text if badge_text is not None else t(self.label_key)
+        txt = font.render(label, True, (255, 255, 255))
+        screen.blit(txt, txt.get_rect(center=self.rect.center))
 
 
 class TouchControlsOverlay:
-    """Overlay hiển thị các nút touch trên màn hình"""
+    """Bộ nút cảm ứng cho chế độ 1 người chơi (Classic, Endless, Time Attack, PVE)."""
 
-    def __init__(self, screen_width: int, screen_height: int):
-        self.screen_width = screen_width
-        self.screen_height = screen_height
-        self.visible = True
+    def __init__(self, show_sword: bool = True) -> None:
+        self.show_sword = show_sword
+        self.duck_btn = TouchButton(pygame.Rect(32, SCREEN_HEIGHT - 128, 155, 96), "touch_duck", (45, 130, 215))
+        self.jump_btn = TouchButton(pygame.Rect(SCREEN_WIDTH - 187, SCREEN_HEIGHT - 128, 155, 96), "touch_jump", (50, 175, 95))
+        self.sword_btn = TouchButton(pygame.Rect(SCREEN_WIDTH - 187, SCREEN_HEIGHT - 232, 155, 82), "touch_sword", (225, 145, 35))
+        self.sword_btn.visible = False
 
-        # Button size
-        btn_size = 80
+        # Tín hiệu hành động 1-shot mỗi frame
+        self.jump_just_pressed = False
+        self.jump_just_released = False
+        self.duck_state_changed = False
+        self.sword_just_pressed = False
 
-        # Create buttons
-        self.jump_button = TouchButton(
-            x=screen_width - btn_size - 20,
-            y=screen_height // 2 - btn_size - 50,
-            width=btn_size,
-            height=btn_size,
-            text="↑",
-            on_click=None
-        )
-
-        self.duck_button = TouchButton(
-            x=screen_width - btn_size - 20,
-            y=screen_height // 2 + 50,
-            width=btn_size,
-            height=btn_size,
-            text="↓",
-            on_click=None
-        )
-
-    def set_callbacks(self, jump_callback: Callable[[], None],
-                     duck_callback: Callable[[bool], None]):
-        """Đặt callbacks cho các nút"""
-        self.jump_button.on_click = jump_callback
-        self.duck_button.on_click = lambda: duck_button_pressed(duck_button, duck_callback)
-
-    def handle_event(self, event: pygame.event.Event) -> bool:
-        """Xử lý event"""
-        if not self.visible:
+    def is_enabled(self) -> bool:
+        mode = get_settings().touch_controls
+        if mode == "on":
+            return True
+        if mode == "off":
             return False
+        # 'auto': tự hiện trên Web hoặc ngay khi có chạm cảm ứng
+        return is_web() or get_display_manager().touch_detected
 
-        self.jump_button.handle_event(event)
-        self.duck_button.handle_event(event)
+    def reset_frame_flags(self) -> None:
+        self.jump_just_pressed = False
+        self.jump_just_released = False
+        self.duck_state_changed = False
+        self.sword_just_pressed = False
+
+    def clear_all(self) -> None:
+        self.duck_btn.clear()
+        self.jump_btn.clear()
+        self.sword_btn.clear()
+        self.reset_frame_flags()
+
+    @property
+    def is_ducking(self) -> bool:
+        return self.duck_btn.is_pressed
+
+    @property
+    def is_jumping_held(self) -> bool:
+        return self.jump_btn.is_pressed
+
+    def handle_event(self, event: pygame.event.Event, sword_charges: int = 0) -> bool:
+        """Xử lý sự kiện FINGERDOWN/FINGERUP và MOUSEBUTTONDOWN/UP trên nút cảm ứng."""
+        self.sword_btn.visible = self.show_sword and sword_charges > 0
+        dm = get_display_manager()
+
+        if event.type == pygame.FINGERDOWN:
+            pos = dm.finger_to_virtual(event.x, event.y)
+            return self._handle_pointer_down(event.finger_id, pos)
+        if event.type == pygame.FINGERUP:
+            return self._handle_pointer_up(event.finger_id)
+
+        # Hỗ trợ click chuột vào nút ảo khi bật chế độ nút cảm ứng (rất tiện test trên PC / Web)
+        if self.is_enabled():
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                pos = dm.window_to_virtual(event.pos)
+                return self._handle_pointer_down("mouse_1", pos)
+            if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                return self._handle_pointer_up("mouse_1")
+
         return False
 
-    def update(self):
-        """Update trạng thái"""
-        self.jump_button.update()
-        self.duck_button.update()
+    def _handle_pointer_down(self, pointer_id: int | str, pos: Tuple[int, int]) -> bool:
+        if self.sword_btn.visible and self.sword_btn.rect.collidepoint(pos):
+            if self.sword_btn.press(pointer_id):
+                self.sword_just_pressed = True
+            return True
+        if self.jump_btn.rect.collidepoint(pos):
+            if self.jump_btn.press(pointer_id):
+                self.jump_just_pressed = True
+            return True
+        if self.duck_btn.rect.collidepoint(pos):
+            if self.duck_btn.press(pointer_id):
+                self.duck_state_changed = True
+            return True
 
-    def draw(self, screen: pygame.Surface, font: pygame.font.Font):
-        """Vẽ overlay"""
-        if not self.visible:
+        # Nếu chạm nửa trái/phải màn hình ngoài nút (chỉ với cảm ứng thật, không nuốt click chuột UI)
+        if pointer_id != "mouse_1" and pos[1] > 90:
+            if pos[0] < SCREEN_WIDTH // 2:
+                if self.duck_btn.press(pointer_id):
+                    self.duck_state_changed = True
+            else:
+                if self.jump_btn.press(pointer_id):
+                    self.jump_just_pressed = True
+            return True
+        return False
+
+    def _handle_pointer_up(self, pointer_id: int | str) -> bool:
+        handled = False
+        if self.jump_btn.release(pointer_id):
+            self.jump_just_released = True
+            handled = True
+        if self.duck_btn.release(pointer_id):
+            self.duck_state_changed = True
+            handled = True
+        if self.sword_btn.release(pointer_id):
+            handled = True
+        return handled
+
+    def draw(self, screen: pygame.Surface, sword_charges: int = 0) -> None:
+        if not self.is_enabled():
             return
-
-        self.jump_button.draw(screen, font)
-        self.duck_button.draw(screen, font)
-
-    def toggle(self):
-        """Toggle hiển thị"""
-        self.visible = not self.visible
-
-
-def duck_button_pressed(button, callback):
-    """Helper để xử lý duck button"""
-    callback(True)
-    # Schedule release after a short delay
-    import threading
-    def release():
-        import time
-        time.sleep(0.1)
-        callback(False)
-    threading.Thread(target=release, daemon=True).start()
+        self.sword_btn.visible = self.show_sword and sword_charges > 0
+        self.duck_btn.draw(screen)
+        self.jump_btn.draw(screen)
+        if self.sword_btn.visible:
+            self.sword_btn.draw(screen, badge_text=f"{t('touch_sword')} x{sword_charges}")

@@ -1,13 +1,19 @@
 """
-Settings - Cấu hình toàn bộ game DinoRacer
+Settings - Cấu hình toàn bộ game DinoRacer Ultimate
+Mọi hằng số vật lý và bộ đếm đều được chuẩn hóa theo giây (Delta-Time độc lập FPS)
+nhưng vẫn giữ các hằng số tham chiếu tương thích cho tốc độ 60 FPS chuẩn.
 """
 
-# Màn hình - Tăng kích thước để chơi thoải mái hơn
-SCREEN_WIDTH = 1280
-SCREEN_HEIGHT = 720
-FPS = 120  # Tăng FPS cho PVP mượt hơn
+# ==================== MÀN HÌNH ẢO (VIRTUAL RESOLUTION) ====================
+VIRTUAL_WIDTH = 1280
+VIRTUAL_HEIGHT = 720
+SCREEN_WIDTH = VIRTUAL_WIDTH
+SCREEN_HEIGHT = VIRTUAL_HEIGHT
+FPS = 60            # Tốc độ khung hình chuẩn (Web/Mobile/Desktop mượt nhờ Delta-Time)
+REF_FPS = 60.0      # Hệ quy chiếu chuẩn hóa tốc độ (dt_scale = dt * REF_FPS)
+MAX_DT = 0.05       # Kẹp delta-time tối đa 50ms để chống xuyên vật cản khi lag
 
-# Màu sắc
+# ==================== MÀU SẮC ====================
 BG_COLOR = (247, 247, 247)
 GROUND_COLOR = (83, 83, 83)
 TEXT_COLOR = (83, 83, 83)
@@ -15,122 +21,142 @@ DINO_COLOR = (83, 83, 83)
 CACTUS_COLOR = (0, 128, 0)
 BIRD_COLOR = (100, 100, 200)
 
-# Mặt đất - Điều chỉnh theo màn hình mới
+# ==================== MẶT ĐẤT & LANE ====================
 GROUND_Y = 600
+LANE_DIVIDER_HEIGHT = 4
+LANE_HEIGHT = (SCREEN_HEIGHT - LANE_DIVIDER_HEIGHT) // 2  # 358px -> 358*2 + 4 = 720px khớp 100%
+GROUND_Y_LANE = LANE_HEIGHT - 53                          # 305px
 
-# Dino
+# ==================== DINO & VẬT LÝ (CHUẨN HÓA 60 FPS + DT) ====================
 DINO_X = 100
 DINO_WIDTH = 80
 DINO_HEIGHT = 80
-GRAVITY = 0.8           # Gravity nhẹ hơn cho cảm giác nhảy mượt hơn
-JUMP_VELOCITY = -15
+
+GRAVITY = 0.92             # Trọng lực cơ bản (mỗi tick 1/60s)
+JUMP_VELOCITY = -17.2      # Vận tốc nhảy ban đầu
+JUMP_HOLD_GRAVITY = 0.48   # Trọng lực khi giữ nút nhảy (nhảy cao hơn)
+FAST_FALL_GRAVITY = 2.4    # Trọng lực khi ấn cúi giữa không trung (rơi nhanh)
+JUMP_MIN_VELOCITY = -7.0   # Vận tốc tối đa giữ lại khi nhả phím nhảy sớm
+JUMP_CURVE = 0.15
+LANDING_BOUNCE = 0
+
+# Coyote time & Jump buffer (tính bằng giây)
+COYOTE_TIME_SEC = 0.12     # 120ms sau khi rời mặt đất
+JUMP_BUFFER_SEC = 0.14     # 140ms trước khi chạm đất
+COYOTE_TIME = 7            # Alias tương thích (frames @ 60fps)
+JUMP_BUFFER = 8            # Alias tương thích (frames @ 60fps)
+
+DUCK_HEIGHT_RATIO = 0.55   # Khi cúi xuống còn 55% chiều cao
+
+# Chém kiếm
 SWORD_SLASH_FRAMES = 7
-SWORD_SLASH_FRAME_SPEED = 3
+SWORD_SLASH_FRAME_SPEED = 0.045  # giây / frame
 SWORD_SLASH_WIDTH = 180
 SWORD_SLASH_HEIGHT = 120
 SWORD_SLASH_OFFSET_X = -5
 SWORD_SLASH_OFFSET_Y = -10
+SWORD_HIT_RANGE = 175
 
-# Smooth physics - Giúp cảm giác nhảy mượt mà hơn
-JUMP_HOLD_GRAVITY = 0.4  # Gravity khi giữ nút nhảy (nhảy cao hơn)
-JUMP_MIN_VELOCITY = -7   # Velocity tối thiểu khi thả sớm
-JUMP_CURVE = 0.15        # Jump curve - giá trị càng lớn càng cong
-
-# Coyote time - Cho phép nhảy sau khi rời chân trong 1 khoảng thời gian ngắn
-COYOTE_TIME = 8          # Frames (khoảng 133ms) - tăng lên để dễ nhảy hơn
-
-# Jump buffer - Cho phép nhảy trước khi chạm đất
-JUMP_BUFFER = 10          # Frames - tăng lên để responsive hơn
-
-# Landing - Giảm bounce khi chạm đất
-LANDING_BOUNCE = 0       # Không bounce
-
-DUCK_HEIGHT_RATIO = 0.5  # Khi cúi xuống còn 50% chiều cao
-
-# Chướng ngại vật - Cactus
+# ==================== CHƯỚNG NGẠI VẬT ====================
 CACTUS_WIDTH = 45
 CACTUS_HEIGHT_SMALL = 55
 CACTUS_HEIGHT_LARGE = 90
 
-# Chướng ngại vật - Bird
 BIRD_WIDTH = 70
 BIRD_HEIGHT = 45
 
-# Vật phẩm(Item) - Coin
+# ==================== VẬT PHẨM (ITEMS) ====================
 COIN_WIDTH = 40
 COIN_HEIGHT = 40
 
-# Vật phẩm khác(Item) - Shield
-ITEM_WIDTH = 75
-ITEM_HEIGHT = 60
+ITEM_WIDTH = 64
+ITEM_HEIGHT = 64
 
-# Thêm 2 dòng này cho chiếc giày bay (Bạn có thể tăng số 90 lên tùy thích)
-ITSPEED_WIDTH = 120
-ITSPEED_HEIGHT = 95
+ITSPEED_WIDTH = 72
+ITSPEED_HEIGHT = 60
 
-X2COIN_WIDTH = 160
-X2COIN_HEIGHT = 100
+X2COIN_WIDTH = 72
+X2COIN_HEIGHT = 60
 
-# BuffsItem
-MAX_SPEED_TIME = 300 # 5 giây
-MAX_X2_TIME = 600    # 10 giây
-MAX_SHIELD_TIME = 2400 # 20 giây
-PLUS_COUNT_SWORD = 1 # Cho phép chém thêm 1 lần khi nhặt được item kiếm
+SWORD_ITEM_WIDTH = 72
+SWORD_ITEM_HEIGHT = 64
 
-# Tốc độ chướng ngại vật - Điều chỉnh cho màn hình lớn hơn
-OBSTACLE_SPEED_MIN = 5  # Giảm tốc độ ban đầu để dễ chơi hơn
-OBSTACLE_SPEED_MAX = 15  # Giảm tốc độ tối đa
+# Thời gian buff tính bằng GIÂY (chuẩn Delta-Time)
+SPEED_BUFF_DURATION = 5.0
+X2_BUFF_DURATION = 10.0
+SHIELD_BUFF_DURATION = 15.0
+SHIELD_INVULN_DURATION = 1.0  # Bất tử 1 giây sau khi vỡ khiên
 
-# Khoảng cách spawn tối thiểu - Tăng lên cho màn hình rộng hơn
-MIN_OBSTACLE_SPAWN_DISTANCE = 350
+# Alias tính theo frames @ 60fps cho tương thích
+MAX_SPEED_TIME = int(SPEED_BUFF_DURATION * REF_FPS)
+MAX_X2_TIME = int(X2_BUFF_DURATION * REF_FPS)
+MAX_SHIELD_TIME = int(SHIELD_BUFF_DURATION * REF_FPS)
+PLUS_COUNT_SWORD = 1
 
-# Điểm số
+# ==================== TỐC ĐỘ & ĐIỂM SỐ ====================
+OBSTACLE_SPEED_MIN = 7.5    # Tốc độ khởi đầu (px per 1/60s -> 450 px/s)
+OBSTACLE_SPEED_MAX = 19.0   # Tốc độ tối đa (px per 1/60s -> 1140 px/s)
+MIN_OBSTACLE_SPAWN_DISTANCE = 360
+
 INITIAL_SCORE = 0
-SPEED_INCREASE_INTERVAL = 15  # Tăng điểm cần thiết để tăng tốc
-SPEED_INCREASE_AMOUNT = 0.1   # Tăng tốc chậm hơn
+CLASSIC_WIN_SCORE = 1500
+SPEED_INCREASE_INTERVAL = 15
+SPEED_INCREASE_AMOUNT = 0.25
 
-# File lưu trữ
+# ==================== FILE LƯU TRỮ (Legacy constants) ====================
 HIGHSCORE_FILE = "highscore.json"
 BEST_GENOME_FILE = "best_genome.pkl"
 
 # ==================== GAME CONSTANTS ====================
-# Combo system
 COMBO_MAX_MULTIPLIER = 4
 COMBO_OBSTACLES_PER_LEVEL = 10
 
-# Milestone banner
 MILESTONE_STEP = 50
-MILESTANE_BANNER_DURATION = 90  # frames (1.5 seconds at 60fps)
+MILESTONE_BANNER_DURATION = 1.5       # giây
+MILESTANE_BANNER_DURATION = 90        # Alias giữ tương thích
 
-# Time Attack
 TIME_ATTACK_LIMITS = {
-    'easy': 120,    # 2 phút
-    'normal': 90,  # 1.5 phút
-    'hard': 60,     # 1 phút
+    "easy": 120.0,
+    "normal": 90.0,
+    "hard": 60.0,
 }
 
-# Difficulty multipliers
 DIFFICULTY_MULTIPLIERS = {
-    'easy': 0.7,
-    'normal': 1.0,
-    'hard': 1.3,
+    "easy": 0.82,
+    "normal": 1.0,
+    "hard": 1.22,
 }
 
 AI_DIFFICULTY_MULTIPLIERS = {
-    'easy': 0.8,
-    'medium': 1.0,
-    'hard': 1.2,
+    "easy": 0.72,
+    "medium": 0.90,
+    "hard": 1.0,
 }
 
-# Lane game
-LANE_HEIGHT = 360
-GROUND_Y_LANE = LANE_HEIGHT - 55
-
-# Collision
 COLLISION_MARGIN = 2
+ACHIEVEMENT_POPUP_DURATION = 3.0      # giây
+GAME_OVER_FLASH_DURATION = 0.45       # giây
+GAME_OVER_FLASH_FRAMES = 27
+COUNTDOWN_DURATION = 2.4              # giây (3-2-1-GO)
 
-# Achievement popup
-ACHIEVEMENT_POPUP_DURATION = 180  # 3 seconds at 60fps
-
-# Game over flash
-GAME_OVER_FLASH_FRAMES = 30
+# ==================== DANH MỤC SKIN KHỦNG LONG ====================
+SKIN_CATALOG = [
+    {
+        "id": "dino",
+        "name_key": "skin_dino",
+        "cost": 0,
+        "accent": (90, 210, 120),
+    },
+    {
+        "id": "dino2",
+        "name_key": "skin_dino2",
+        "cost": 50,
+        "accent": (255, 110, 60),
+    },
+    {
+        "id": "dino3",
+        "name_key": "skin_dino3",
+        "cost": 100,
+        "accent": (80, 200, 255),
+    },
+]

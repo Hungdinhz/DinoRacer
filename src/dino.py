@@ -1,387 +1,327 @@
 """
-Class Dino - Xử lý nhảy, cúi, vẽ khủng long với animation từ sprite sheet
-Sprite sheets trong assets/images/dino/:
-  idle.png  (72x24)  = 3 frames
-  move.png  (144x24) = 6 frames
-  jump.png  (96x24)  = 4 frames
-  bow.png   (144x24) = 6 frames  (cúi)
+Class Dino - Xử lý vật lý nhảy/cúi/fast-fall chuẩn Delta-Time, animation, khiên bảo vệ,
+bất tử sau vỡ khiên (i-frames), hiệu ứng chém kiếm và cache hitbox/pixel-mask.
 """
 from __future__ import annotations
 
-import pygame
 import math
-from typing import Optional, Tuple, List
+import pygame
+from typing import Optional, Tuple
 
-import config.settings as game_settings
-from src.assets_loader import get_sheet, play_sound
+import config.settings as gs
+from src.assets_loader import get_sheet, get_surface_mask, play_sound
 
-# Lấy giá trị từ settings
-DINO_X = game_settings.DINO_X
-DINO_WIDTH = game_settings.DINO_WIDTH
-DINO_HEIGHT = game_settings.DINO_HEIGHT
-DINO_COLOR = game_settings.DINO_COLOR
-GROUND_Y = game_settings.GROUND_Y
-GRAVITY = game_settings.GRAVITY
-JUMP_VELOCITY = game_settings.JUMP_VELOCITY
-SWORD_SLASH_FRAMES = getattr(game_settings, 'SWORD_SLASH_FRAMES', 7)
-SWORD_SLASH_FRAME_SPEED = getattr(game_settings, 'SWORD_SLASH_FRAME_SPEED', 3)
-SWORD_SLASH_WIDTH = getattr(game_settings, 'SWORD_SLASH_WIDTH', 180)
-SWORD_SLASH_HEIGHT = getattr(game_settings, 'SWORD_SLASH_HEIGHT', 120)
-SWORD_SLASH_OFFSET_X = getattr(game_settings, 'SWORD_SLASH_OFFSET_X', -5)
-SWORD_SLASH_OFFSET_Y = getattr(game_settings, 'SWORD_SLASH_OFFSET_Y', -10)
-JUMP_HOLD_GRAVITY = getattr(game_settings, 'JUMP_HOLD_GRAVITY', GRAVITY)
-JUMP_MIN_VELOCITY = getattr(game_settings, 'JUMP_MIN_VELOCITY', -8)
-COYOTE_TIME = getattr(game_settings, 'COYOTE_TIME', 6)
-JUMP_BUFFER = getattr(game_settings, 'JUMP_BUFFER', 8)
-DUCK_HEIGHT_RATIO = game_settings.DUCK_HEIGHT_RATIO
-
-# Số frame của mỗi animation
 _ANIM_FRAMES: dict[str, int] = {"idle": 3, "move": 6, "jump": 4, "bow": 6}
-# Game-frames mỗi sprite-frame
-_ANIM_SPEED: dict[str, int] = {"idle": 10, "move": 5, "jump": 8, "bow": 5}
+_ANIM_SPEED_SEC: dict[str, float] = {"idle": 0.16, "move": 0.08, "jump": 0.12, "bow": 0.08}
 
 
 class Dino:
-    # Type hints as inline comments for compatibility
+    """Nhân vật Khủng Long hỗ trợ nhiều skin, vật lý Delta-Time, Jump Buffer & Fast-Fall."""
 
-    def __init__(self, x: int = DINO_X, folder: str = "dino") -> None:
+    def __init__(self, x: int = gs.DINO_X, folder: str = "dino", ground_y: int = gs.GROUND_Y, silent: bool = False) -> None:
         self.x: int = x
-        self.y: float = GROUND_Y - DINO_HEIGHT
-        self.base_y: float = GROUND_Y - DINO_HEIGHT  # Vị trí ground chuẩn
-        self.width: int = DINO_WIDTH
-        self.height: int = DINO_HEIGHT
-        self.vel_y: float = 0
+        self.ground_y: int = ground_y
+        self.width: int = gs.DINO_WIDTH
+        self.height: int = gs.DINO_HEIGHT
+        self.y: float = float(self.ground_y - self.height)
+        self.base_y: float = self.y
+
+        self.vel_y: float = 0.0
         self.is_jumping: bool = False
-        self.has_shield: bool = False
         self.is_ducking: bool = False
         self.is_on_ground: bool = True
-        self.color: Tuple[int, int, int] = DINO_COLOR
-        self.folder: str = folder   # "dino" hoặc "ai_dino"
+        self.has_shield: bool = False
+        self.invuln_timer: float = 0.0  # Giây bất tử sau khi vỡ khiên
+        self.sword_charges: int = 0
+
+        self.color: Tuple[int, int, int] = gs.DINO_COLOR
+        self.folder: str = folder
+        self.silent: bool = silent
+
+        # Animation (tính theo giây)
         self.anim_frame: int = 0
-        self.anim_timer: int = 0
+        self.anim_timer: float = 0.0
         self._cur_anim: str = "move"
-        # Cache rect để tránh tạo mới mỗi frame
-        self._cached_rect: Optional[pygame.Rect] = None
-        # Ground y cho lane game
-        self.ground_y: int = GROUND_Y
+        self._aura_phase: float = 0.0
 
-        self.sword_charges = 0     # Số lần chém còn lại của kiếm
-
-        # Smooth physics
-        self._coyote_timer: int = 0        # Đếm thời gian sau khi rời ground
-        self._jump_buffer_timer: int = 0   # Đếm thời gian trước khi chạm ground
-        self._was_jumping: bool = False     # Track trạng thái jumping trước đó
-        self._jump_held: bool = False       # Track xem phím jump có đang được giữ
-        self._pending_duck: bool = False    # Lưu lệnh cúi khi đang nhảy (AI)
+        # Smooth physics timers (tính theo giây)
+        self._coyote_timer: float = 0.0
+        self._jump_buffer_timer: float = 0.0
+        self._jump_held: bool = False
+        self._pending_duck: bool = False
+        self._fast_fall: bool = False
+        self.just_landed: bool = False
 
         # Squash & stretch
-        self._scale_x = 1.0
-        self._scale_y = 1.0
-        self._target_scale_x = 1.0
-        self._target_scale_y = 1.0
-        self._scale_lerp_speed = 0.15  # Tốc độ interpolate scale
+        self._scale_x: float = 1.0
+        self._scale_y: float = 1.0
 
-        # Motion trail - tạo cảm giác mượt khi di chuyển nhanh
-        self._trail_positions = []  # Danh sách vị trí cũ
-        self._trail_max_length = 5  # Số lượng trail tối đa
-        self._trail_color = (200, 200, 200, 80)  # Màu trail (RGBA)
-        self._last_x = self.x
-        self._last_y = self.y
+        # Cache hitbox rect theo trạng thái (x, y, is_ducking)
+        self._cached_rect: Optional[pygame.Rect] = None
+        self._cached_rect_key: Optional[Tuple[int, int, bool]] = None
 
         # Hiệu ứng chém kiếm
         self.slash_effect_active: bool = False
         self.slash_effect_frame: int = 0
-        self.slash_effect_timer: int = 0
+        self.slash_effect_timer: float = 0.0
 
-    def _anim_name(self):
+    def _anim_name(self) -> str:
         if self.is_jumping:
             return "jump"
         if self.is_ducking:
             return "bow"
         return "move"
 
-    def jump(self):
-        """Bắt đầu nhảy - hỗ trợ jump buffer và coyote time"""
-        # Kiểm tra có thể nhang trên ground hoặc trảy: đong coyote time
-        can_jump = self.is_on_ground or self._coyote_timer > 0
+    def jump(self) -> bool:
+        """Thực hiện nhảy ngay nếu đang đứng đất hoặc trong coyote time."""
+        can_jump = self.is_on_ground or self._coyote_timer > 0.0
         if can_jump and not self.is_ducking:
-            self.vel_y = JUMP_VELOCITY  # Dùng biến local thay vì gọi game_settings
+            self.vel_y = gs.JUMP_VELOCITY
             self.is_jumping = True
             self.is_on_ground = False
-            self._coyote_timer = 0  # Reset coyote time
+            self._coyote_timer = 0.0
+            self._jump_buffer_timer = 0.0
             self._jump_held = True
+            self._fast_fall = False
             self.anim_frame = 0
-            self.anim_timer = 0
-            play_sound("jump")
+            self.anim_timer = 0.0
+            self._scale_x = 0.88
+            self._scale_y = 1.14
+            if not self.silent:
+                play_sound("jump", volume=0.75)
+            return True
+        return False
 
-            # Squash effect khi nhảy - tắt để không bị méo
-            self._scale_x = 1.0
-            self._scale_y = 1.0
+    def jump_press(self) -> None:
+        """Xử lý khi người chơi nhấn phím/nút Nhảy (hỗ trợ Jump Buffer kể cả đang trên không)."""
+        if not self.is_ducking and (self.is_on_ground or self._coyote_timer > 0.0):
+            self.jump()
+        else:
+            # Ghi nhớ yêu cầu nhảy để bật ngay khi vừa chạm đất
+            self._jump_buffer_timer = gs.JUMP_BUFFER_SEC
 
-    def jump_press(self):
-        """Xử lý khi phím jump được nhấn - hỗ trợ jump buffer"""
-        # Nếu không thể nhảy ngay, lưu vào buffer
-        if not self.is_jumping and not self.is_ducking:
-            if self.is_on_ground:
-                self.jump()
-            else:
-                # Jump buffer - lưu ý muốn nhảy khi chạm ground
-                self._jump_buffer_timer = JUMP_BUFFER
-
-    def jump_release(self):
-        """Xử lý khi phím jump được thả - variable jump height"""
+    def jump_release(self) -> None:
+        """Nhả phím nhảy sớm -> cắt bớt độ cao nhảy (variable jump height)."""
         self._jump_held = False
-        # Nếu đang nhảy lên và thả sớm, giảm velocity
-        if self.is_jumping and self.vel_y < JUMP_MIN_VELOCITY:
-            self.vel_y = JUMP_MIN_VELOCITY
+        if self.is_jumping and self.vel_y < gs.JUMP_MIN_VELOCITY:
+            self.vel_y = gs.JUMP_MIN_VELOCITY
 
-    def duck(self, is_ducking: bool):
-        """Đặt trạng thái cúi - chỉ khi không nhảy"""
-        if not self.is_jumping:
-            was_ducking = self.is_ducking
-            self.is_ducking = is_ducking
-            if was_ducking != is_ducking:
-                self._cached_rect = None  # Invalidate cache khi thay đổi trạng thái
+    def duck(self, is_ducking: bool) -> None:
+        """Xử lý cúi cho người chơi: nếu đang trên không sẽ bật fast-fall & tự cúi khi chạm đất."""
+        if self.is_jumping:
+            self._pending_duck = is_ducking
+            self._fast_fall = is_ducking
+            if is_ducking:
+                self._jump_held = False
+            return
 
-    def set_duck(self, should_duck: bool):
-        """Đặt trạng thái cúi - AI dùng hàm này thay vì duck()
-        Nếu đang nhảy, lưu lệnh cúi và áp dụng ngay khi hạ cánh.
-        """
+        was_ducking = self.is_ducking
+        self.is_ducking = is_ducking
+        self._pending_duck = False
+        self._fast_fall = False
+        if is_ducking and not was_ducking:
+            self._scale_x = 1.10
+            self._scale_y = 0.90
+            if not self.silent:
+                play_sound("duck", volume=0.55)
+
+    def set_duck(self, should_duck: bool) -> None:
+        """API cúi dành cho AI (hỗ trợ pending duck khi đang trên không)."""
         if not self.is_jumping:
             self.is_ducking = should_duck
-            self._cached_rect = None  # Invalidate cache
+            self._pending_duck = False
+            self._fast_fall = False
         else:
-            # Lưu lệnh cúi để áp dụng khi hạ cánh
             self._pending_duck = should_duck
 
-    def _update_scale(self):
-        """Cập nhật squash & stretch"""
-        # Lerp về target scale
-        self._scale_x += (1.0 - self._scale_x) * self._scale_lerp_speed
-        self._scale_y += (1.0 - self._scale_y) * self._scale_lerp_speed
+    def trigger_shield_break(self) -> None:
+        """Kích hoạt khiên vỡ + thời gian bất tử ngắn để tránh chết ngay bởi cùng 1 vật cản."""
+        self.has_shield = False
+        self.invuln_timer = gs.SHIELD_INVULN_DURATION
+        if not self.silent:
+            play_sound("shield_broken", volume=0.85)
 
-    def start_sword_slash(self):
+    def start_sword_slash(self) -> None:
         """Bắt đầu animation hiệu ứng chém kiếm."""
         self.slash_effect_active = True
         self.slash_effect_frame = 0
-        self.slash_effect_timer = 0
+        self.slash_effect_timer = 0.0
 
-    def _update_slash_effect(self):
-        """Cập nhật frame của hiệu ứng chém kiếm."""
+    def _update_slash_effect(self, dt: float) -> None:
         if not self.slash_effect_active:
             return
+        self.slash_effect_timer += dt
+        while self.slash_effect_timer >= gs.SWORD_SLASH_FRAME_SPEED:
+            self.slash_effect_timer -= gs.SWORD_SLASH_FRAME_SPEED
+            self.slash_effect_frame += 1
+            if self.slash_effect_frame >= gs.SWORD_SLASH_FRAMES:
+                self.slash_effect_active = False
+                self.slash_effect_frame = 0
+                break
 
-        self.slash_effect_timer += 1
-        if self.slash_effect_timer < SWORD_SLASH_FRAME_SPEED:
-            return
+    def update(self, jump_held: bool = False, dt: float = 1.0 / 60.0) -> None:
+        """Cập nhật vật lý và animation chuẩn Delta-Time."""
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        step = dt * gs.REF_FPS  # 1.0 ở 60 FPS, 0.5 ở 120 FPS -> quỹ đạo giống nhau tuyệt đối
+        self.just_landed = False
+        self._aura_phase += dt * 5.0
 
-        self.slash_effect_timer = 0
-        self.slash_effect_frame += 1
-        if self.slash_effect_frame >= SWORD_SLASH_FRAMES:
-            self.slash_effect_active = False
-            self.slash_effect_frame = 0
+        if self.invuln_timer > 0.0:
+            self.invuln_timer = max(0.0, self.invuln_timer - dt)
 
-    def update(self, jump_held=False):
-        was_on_ground = self.is_on_ground
+        if self._jump_buffer_timer > 0.0:
+            self._jump_buffer_timer = max(0.0, self._jump_buffer_timer - dt)
+
+        ground_level = float(self.ground_y - self.height)
 
         if self.is_jumping:
-            # Sử dụng gravity nhẹ hơn khi giữ phím (variable jump height)
-            current_gravity = JUMP_HOLD_GRAVITY if jump_held or self._jump_held else GRAVITY
-            self.vel_y += current_gravity
-            self.y += self.vel_y
+            if self._fast_fall:
+                gravity = gs.FAST_FALL_GRAVITY
+            elif (jump_held or self._jump_held) and self.vel_y < 0.0:
+                gravity = gs.JUMP_HOLD_GRAVITY
+            else:
+                gravity = gs.GRAVITY
 
-            # Tính toán ground level cho dino hiện tại
-            ground_level = self.ground_y - self.height
-            # Sửa: dùng >= thay vì > để đảm bảo landing đúng
+            # Tích phân bán-ẩn (semi-implicit / midpoint) cho quỹ đạo ổn định mọi FPS
+            prev_vel = self.vel_y
+            self.vel_y += gravity * step
+            self.y += 0.5 * (prev_vel + self.vel_y) * step
+
             if self.y >= ground_level:
                 self.y = ground_level
-                self.vel_y = 0
+                self.vel_y = 0.0
                 self.is_jumping = False
                 self.is_on_ground = True
-                self._coyote_timer = COYOTE_TIME  # Reset coyote time sau khi land
-                
-                # Áp dụng pending duck khi hạ cánh (AI gửi lệnh cúi khi đang nhảy)
+                self._fast_fall = False
+                self._jump_held = False
+                self._coyote_timer = gs.COYOTE_TIME_SEC
+                self.just_landed = True
+                self._scale_x = 1.14
+                self._scale_y = 0.86
+
                 if self._pending_duck:
                     self.is_ducking = True
-                    self._cached_rect = None
                     self._pending_duck = False
-        else:
-            # Trên ground - đảm bảo y đúng vị trí
-            self.is_on_ground = True
-            ground_level = self.ground_y - self.height
-            if self.y < ground_level:
-                self.y = ground_level
-
-            # Xử lý coyote time - giảm timer nếu đã rời ground
-            if not was_on_ground:
-                # Vừa rời ground, bắt đầu đếm coyote time
-                self._coyote_timer = COYOTE_TIME
-            elif self._coyote_timer > 0:
-                self._coyote_timer -= 1
-
-            # Xử lý jump buffer
-            if self._jump_buffer_timer > 0:
-                self._jump_buffer_timer -= 1
-                if self.is_on_ground:
+                elif self._jump_buffer_timer > 0.0:
                     self.jump()
-                    self._jump_buffer_timer = 0
+        else:
+            self.is_on_ground = True
+            self.y = ground_level
+            if self._coyote_timer > 0.0:
+                self._coyote_timer = max(0.0, self._coyote_timer - dt)
+            if self._jump_buffer_timer > 0.0 and not self.is_ducking:
+                self.jump()
 
-        # Cập nhật squash & stretch
-        self._update_scale()
+        # Lerp squash & stretch về 1.0 theo thời gian
+        lerp = min(1.0, dt * 14.0)
+        self._scale_x += (1.0 - self._scale_x) * lerp
+        self._scale_y += (1.0 - self._scale_y) * lerp
 
-        # Cập nhật motion trail
-        # Chỉ thêm trail khi có sự thay đổi vị trí đáng kể
-        if abs(self.x - self._last_x) > 2 or abs(self.y - self._last_y) > 2:
-            self._trail_positions.append((self.x, self.y))
-            if len(self._trail_positions) > self._trail_max_length:
-                self._trail_positions.pop(0)
-        self._last_x = self.x
-        self._last_y = self.y
-
-        # Cập nhật animation
+        # Cập nhật animation theo dt
         anim = self._anim_name()
         if anim != self._cur_anim:
             self._cur_anim = anim
             self.anim_frame = 0
-            self.anim_timer = 0
+            self.anim_timer = 0.0
         else:
-            self.anim_timer += 1
-            if self.anim_timer >= _ANIM_SPEED.get(anim, 8):
-                self.anim_timer = 0
+            self.anim_timer += dt
+            frame_dur = _ANIM_SPEED_SEC.get(anim, 0.1)
+            if self.anim_timer >= frame_dur:
+                self.anim_timer -= frame_dur
                 self.anim_frame = (self.anim_frame + 1) % _ANIM_FRAMES.get(anim, 1)
 
-        self._update_slash_effect()
+        self._update_slash_effect(dt)
 
-    def get_rect(self):
-        # Tạo khung hình chữ nhật ban đầu bao quanh toàn bộ bức ảnh
-        rect = pygame.Rect(self.x, self.y, self.width, self.height)
-        
+    def get_rect(self) -> pygame.Rect:
+        """Trả về hitbox đã tinh chỉnh và cache theo (x, int(y), is_ducking)."""
+        key = (int(self.x), int(self.y), self.is_ducking)
+        if self._cached_rect is not None and self._cached_rect_key == key:
+            return self._cached_rect
+
+        rect = pygame.Rect(int(self.x), int(self.y), self.width, self.height)
         if self.is_ducking:
-            # ==========================================
-            # TRƯỜNG HỢP 1: KHI KHỦNG LONG CÚI (DÀI & LÙN)
-            # ==========================================
-            trim_left = 5      # Đuôi vểnh ra nên chỉ gọt một chút xíu
-            trim_right = 5     # Mõm chúi tới trước nên cũng gọt ít thôi
-            trim_top = int(self.height * 0.3) # Gọt bay gần một nửa phần trên vì nó cúi bẹp xuống
-            trim_bottom = 0    # Chân chạm đất
-            
+            trim_left, trim_right = 6, 6
+            trim_top = int(self.height * 0.34)
         else:
-            # ==========================================
-            # TRƯỜNG HỢP 2: KHI ĐỨNG CHẠY / NHẢY
-            # ==========================================
-            trim_left = 15     # Cắt gáy / đuôi
-            trim_right = 15    # Cắt phần trước mặt
-            trim_top = 10      # Cắt khoảng trống trên đỉnh đầu
-            trim_bottom = 0    # Chân chạm đất
-            
-        # Áp dụng các nhát cắt vào khung xanh
+            trim_left, trim_right = 15, 15
+            trim_top = 10
+
         rect.x += trim_left
         rect.width -= (trim_left + trim_right)
-        
         rect.y += trim_top
-        rect.height -= (trim_top + trim_bottom)
-        
+        rect.height -= trim_top
+
         self._cached_rect = rect
-        return self._cached_rect
+        self._cached_rect_key = key
+        return rect
+
+    def _get_current_frame(self) -> Optional[pygame.Surface]:
+        anim = self._anim_name()
+        num_frames = _ANIM_FRAMES.get(anim, 1)
+        frames = get_sheet(f"{self.folder}/{anim}.png", num_frames, self.width, self.height)
+        if not frames and self.folder != "dino":
+            frames = get_sheet(f"dino/{anim}.png", num_frames, self.width, self.height)
+        if not frames:
+            return None
+        return frames[min(self.anim_frame, len(frames) - 1)]
 
     def get_mask_info(self):
-        anim = self._anim_name()
-        num_frames = _ANIM_FRAMES.get(anim, 1)
-        frames = get_sheet(
-            f"{self.folder}/{anim}.png",
-            num_frames,
-            self.width,
-            self.height
-        )
-        if frames:
-            idx = min(self.anim_frame, len(frames) - 1)
-            frame = frames[idx]
-            if abs(self._scale_x - 1.0) > 0.03 or abs(self._scale_y - 1.0) > 0.03:
-                new_w = int(self.width * self._scale_x)
-                new_h = int(self.height * self._scale_y)
+        """Trả về (cached_mask, x, y) không tạo lại mask mỗi frame."""
+        frame = self._get_current_frame()
+        if frame is not None:
+            return get_surface_mask(frame), int(self.x), int(self.y)
+        return None, int(self.x), int(self.y)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        # Hiệu ứng nhấp nháy trong thời gian bất tử sau vỡ khiên
+        if self.invuln_timer > 0.0 and int(self.invuln_timer * 18) % 2 == 0:
+            return
+
+        # Vòng hào quang Khiên bảo vệ quanh Khủng Long
+        if self.has_shield:
+            cx = int(self.x + self.width * 0.5)
+            cy = int(self.y + self.height * (0.65 if self.is_ducking else 0.5))
+            pulse = int(math.sin(self._aura_phase) * 3)
+            radius = int(self.width * 0.58) + pulse
+            pygame.draw.circle(screen, (80, 225, 255), (cx, cy), radius, 3)
+            pygame.draw.circle(screen, (180, 245, 255), (cx, cy), max(4, radius - 5), 1)
+
+        frame = self._get_current_frame()
+        if frame is not None:
+            if abs(self._scale_x - 1.0) > 0.02 or abs(self._scale_y - 1.0) > 0.02:
+                new_w = max(8, int(self.width * self._scale_x))
+                new_h = max(8, int(self.height * self._scale_y))
                 scaled = pygame.transform.scale(frame, (new_w, new_h))
                 offset_x = (self.width - new_w) // 2
-                offset_y = (self.height - new_h) - ((self.height - new_h) // 2)
-                return pygame.mask.from_surface(scaled), self.x + offset_x, self.y + offset_y
-            return pygame.mask.from_surface(frame), self.x, self.y
-        return None, self.x, self.y
-
-    def draw(self, screen):
-        # Tạo một khung vẽ ảnh nguyên vẹn từ tọa độ x, y gốc (ảnh sẽ đứng im)
-        h = self.height
-        if self.is_ducking:
-            h = int(self.height * DUCK_HEIGHT_RATIO)
-        rect = pygame.Rect(self.x, self.y + (self.height - h), self.width, h)
-        # -------------------------
-        anim = self._anim_name()
-        num_frames = _ANIM_FRAMES.get(anim, 1)
-
-        frames = get_sheet(
-            f"{self.folder}/{anim}.png",
-            num_frames,
-            self.width,
-            self.height
-        )
-
-        # Motion trail tạm tắt để tránh lag
-        # if self.is_jumping and len(self._trail_positions) > 0 and frames:
-        #     for i, (tx, ty) in enumerate(self._trail_positions):
-        #         alpha = int(40 * (i + 1) / len(self._trail_positions))
-        #         idx = min(self.anim_frame, len(frames) - 1)
-        #         frame_copy = frames[idx].copy()
-        #         temp_surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-        #         temp_surf.blit(frame_copy, (0, 0))
-        #         temp_surf.set_alpha(alpha)
-        #         screen.blit(temp_surf, (tx, rect.y))
-
-        if frames:
-            idx = min(self.anim_frame, len(frames) - 1)
-            frame = frames[idx]
-
-            # Áp dụng squash & stretch nếu cần
-            if abs(self._scale_x - 1.0) > 0.03 or abs(self._scale_y - 1.0) > 0.03:
-                # Tính toán kích thước mới
-                new_w = int(self.width * self._scale_x)
-                new_h = int(self.height * self._scale_y)
-
-                # Scale frame
-                scaled = pygame.transform.scale(frame, (new_w, new_h))
-
-                # Tính toán vị trí để giữ center
-                offset_x = (self.width - new_w) // 2
-                offset_y = (self.height - new_h) - ((self.height - new_h) // 2)
-
-                screen.blit(scaled, (self.x + offset_x, self.y + offset_y))
+                offset_y = self.height - new_h  # Giữ chân luôn bám mặt đất
+                screen.blit(scaled, (int(self.x + offset_x), int(self.y + offset_y)))
             else:
-                screen.blit(frame, (self.x, self.y))
+                screen.blit(frame, (int(self.x), int(self.y)))
         else:
-            # Fallback vẽ tay với squash & stretch
-            w = int(rect.width * self._scale_x)
-            h = int(rect.height * self._scale_y)
-            x = rect.x + (rect.width - w) // 2
-            y = rect.y + (rect.height - h)
+            rect = self.get_rect()
+            pygame.draw.rect(screen, self.color, rect, border_radius=6)
+            pygame.draw.circle(screen, (255, 255, 255), (rect.right - 10, rect.top + 12), 4)
+            pygame.draw.circle(screen, (0, 0, 0), (rect.right - 9, rect.top + 12), 2)
 
-            scaled_rect = pygame.Rect(x, y, w, h)
-            pygame.draw.rect(screen, self.color, scaled_rect)
-            eye_x = x + w - 12
-            eye_y = y + 12
-            pygame.draw.circle(screen, (255, 255, 255), (eye_x, eye_y), 4)
-            pygame.draw.circle(screen, (0, 0, 0), (eye_x + 1, eye_y), 2)
-
+        # Hiệu ứng chém kiếm theo đúng skin hiện tại
         if self.slash_effect_active:
             slash_frames = get_sheet(
-                "dino/slash_sword.png",
-                SWORD_SLASH_FRAMES,
-                SWORD_SLASH_WIDTH,
-                SWORD_SLASH_HEIGHT
+                f"{self.folder}/slash_sword.png",
+                gs.SWORD_SLASH_FRAMES,
+                gs.SWORD_SLASH_WIDTH,
+                gs.SWORD_SLASH_HEIGHT,
             )
+            if not slash_frames:
+                slash_frames = get_sheet(
+                    "dino/slash_sword.png",
+                    gs.SWORD_SLASH_FRAMES,
+                    gs.SWORD_SLASH_WIDTH,
+                    gs.SWORD_SLASH_HEIGHT,
+                )
             if slash_frames:
                 idx = min(self.slash_effect_frame, len(slash_frames) - 1)
-                slash_frame = slash_frames[idx]
-                slash_x = int(self.x + self.width - (SWORD_SLASH_WIDTH * 0.35) + SWORD_SLASH_OFFSET_X)
-                slash_y = int(
-                    self.y + (self.height - SWORD_SLASH_HEIGHT) * 0.5 + SWORD_SLASH_OFFSET_Y
-                )
+                slash_x = int(self.x + self.width - (gs.SWORD_SLASH_WIDTH * 0.35) + gs.SWORD_SLASH_OFFSET_X)
+                slash_y = int(self.y + (self.height - gs.SWORD_SLASH_HEIGHT) * 0.5 + gs.SWORD_SLASH_OFFSET_Y)
                 if self.is_ducking:
                     slash_y += int(self.height * 0.15)
-                screen.blit(slash_frame, (slash_x, slash_y))
+                screen.blit(slash_frames[idx], (slash_x, slash_y))
