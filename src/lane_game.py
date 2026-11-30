@@ -15,7 +15,14 @@ from src.data_collector import get_collector
 from src.dino import Dino
 from src.i18n import t
 from src.items import Coin, Shield, SpeedItem, SwordItem, X2Item
-from src.obstacle import Bird, Cactus, create_obstacle
+from src.obstacle import (
+    Bird,
+    Cactus,
+    compute_safe_obstacle_gap,
+    create_obstacle,
+    item_rect_conflicts_with_obstacles,
+    obstacle_conflicts_with_items,
+)
 from src.storage import get_settings
 from src.ui import UILayer
 from src.utils import get_cached_font, get_overlay_surface
@@ -68,8 +75,11 @@ class LaneGame:
         # Tránh spawn chướng ngại vật ngay frame 1 (cho người chơi 0.8s khởi động)
         self.next_spawn_distance: float = 520.0
         self.last_obstacle_x: float = float(gs.SCREEN_WIDTH + 120)
-        self.last_item_spawn_x: float = float(gs.SCREEN_WIDTH + 200)
-        self.next_item_distance: float = 540.0
+        self.last_coin_spawn_x: float = float(gs.SCREEN_WIDTH + 200)
+        self.next_coin_distance: float = random.uniform(gs.COIN_SPAWN_MIN_DIST, gs.COIN_SPAWN_MAX_DIST)
+        self.last_powerup_x: float = float(gs.SCREEN_WIDTH + 400)
+        self.next_powerup_distance: float = random.uniform(gs.POWERUP_SPAWN_MIN_DIST, gs.POWERUP_SPAWN_MAX_DIST)
+        self.powerup_cooldown: float = gs.POWERUP_MIN_COOLDOWN_SEC
 
         # Buff timers tính bằng giây
         self.shield_timer: float = 0.0
@@ -104,50 +114,59 @@ class LaneGame:
         return False
 
     def _spawn_obstacle(self) -> None:
-        if not self.obstacles:
-            if self.last_obstacle_x <= gs.SCREEN_WIDTH - self.next_spawn_distance:
-                obs = create_obstacle(gs.SCREEN_WIDTH + 40, self.game_speed, ground_y=GROUND_Y_LANE)
-                self.obstacles.append(obs)
-                self.last_obstacle_x = obs.x
-                self.next_spawn_distance = random.uniform(
-                    gs.MIN_OBSTACLE_SPAWN_DISTANCE,
-                    gs.MIN_OBSTACLE_SPAWN_DISTANCE + 240,
-                )
-        else:
-            rightmost = max(o.x for o in self.obstacles)
-            if rightmost <= gs.SCREEN_WIDTH - self.next_spawn_distance:
-                obs = create_obstacle(gs.SCREEN_WIDTH + 40, self.game_speed, ground_y=GROUND_Y_LANE)
-                self.obstacles.append(obs)
-                self.last_obstacle_x = obs.x
-                speed_extra = max(0.0, (self.game_speed - gs.OBSTACLE_SPEED_MIN) * 14.0)
-                self.next_spawn_distance = random.uniform(
-                    gs.MIN_OBSTACLE_SPAWN_DISTANCE + speed_extra,
-                    gs.MIN_OBSTACLE_SPAWN_DISTANCE + speed_extra + 240,
-                )
+        rightmost_obs = max(self.obstacles, key=lambda o: o.x, default=None)
+        rightmost_x = rightmost_obs.x if rightmost_obs is not None else self.last_obstacle_x
+        if rightmost_x > gs.SCREEN_WIDTH - self.next_spawn_distance:
+            return
+
+        obs = create_obstacle(gs.SCREEN_WIDTH + 50, self.game_speed, ground_y=GROUND_Y_LANE)
+        # Kiểm tra 2 chiều: không cho cây/chim sinh đè lên chuỗi xu hoặc vật phẩm đã tồn tại
+        if obstacle_conflicts_with_items(obs.x, obs.y, obs.width, obs.height, self.items):
+            return
+
+        self.obstacles.append(obs)
+        self.last_obstacle_x = obs.x
+        min_gap, max_gap = compute_safe_obstacle_gap(self.game_speed, prev_was_bird=isinstance(obs, Bird))
+        self.next_spawn_distance = random.uniform(min_gap, max_gap)
 
     def _spawn_item(self) -> None:
-        rightmost = max((it.x for it in self.items), default=self.last_item_spawn_x)
-        if rightmost > gs.SCREEN_WIDTH - self.next_item_distance:
-            return
-        spawn_x = gs.SCREEN_WIDTH + 60
-        # Tránh sinh vật phẩm dính chặt chướng ngại vật
-        for obs in self.obstacles:
-            if abs(obs.x - spawn_x) < 110:
-                return
-        roll = random.random()
-        if roll < 0.55:
-            it = Coin(spawn_x, self.game_speed, ground_y=GROUND_Y_LANE)
-        elif roll < 0.70:
-            it = Shield(spawn_x, self.game_speed, ground_y=GROUND_Y_LANE)
-        elif roll < 0.82:
-            it = SpeedItem(spawn_x, self.game_speed, ground_y=GROUND_Y_LANE)
-        elif roll < 0.92:
-            it = X2Item(spawn_x, self.game_speed, ground_y=GROUND_Y_LANE)
-        else:
-            it = SwordItem(spawn_x, self.game_speed, ground_y=GROUND_Y_LANE)
-        self.items.append(it)
-        self.last_item_spawn_x = spawn_x
-        self.next_item_distance = random.uniform(420, 760)
+        # 1. Sinh chuỗi 3-5 Xu (hàng ngang hoặc vòng cung nhảy), kiểm tra TOÀN BỘ chuỗi tránh cây/chim
+        if self.last_coin_spawn_x <= gs.SCREEN_WIDTH - self.next_coin_distance:
+            spawn_x = float(gs.SCREEN_WIDTH + 70)
+            count = random.randint(gs.COIN_CHAIN_MIN, gs.COIN_CHAIN_MAX)
+            arc_mode = random.random() < 0.45
+            candidates = []
+            all_clear = True
+            for i in range(count):
+                cx = spawn_x + i * gs.COIN_CHAIN_SPACING
+                if arc_mode and count > 1:
+                    t_norm = i / (count - 1)
+                    y_off = 4.0 * t_norm * (1.0 - t_norm) * 78.0
+                else:
+                    y_off = 0.0
+                c = Coin(cx, self.game_speed, ground_y=GROUND_Y_LANE, y_offset=y_off)
+                if item_rect_conflicts_with_obstacles(c.get_rect(), self.obstacles, pad_x=64, pad_y=32):
+                    all_clear = False
+                    break
+                candidates.append(c)
+
+            if all_clear and candidates:
+                self.items.extend(candidates)
+                self.last_coin_spawn_x = spawn_x + count * gs.COIN_CHAIN_SPACING
+                self.next_coin_distance = random.uniform(gs.COIN_SPAWN_MIN_DIST, gs.COIN_SPAWN_MAX_DIST)
+
+        # 2. Sinh Power-up hiếm hơn nhiều (cooldown tối thiểu 7s + không đè cây/chim/xu)
+        if self.powerup_cooldown <= 0.0 and self.last_powerup_x <= gs.SCREEN_WIDTH - self.next_powerup_distance:
+            spawn_x = float(gs.SCREEN_WIDTH + 90)
+            cls = random.choice([Shield, SpeedItem, X2Item, SwordItem])
+            candidate = cls(spawn_x, self.game_speed, ground_y=GROUND_Y_LANE)
+            obs_conflict = item_rect_conflicts_with_obstacles(candidate.get_rect(), self.obstacles, pad_x=75, pad_y=36)
+            item_conflict = any(candidate.get_rect().inflate(80, 40).colliderect(it.get_rect()) for it in self.items)
+            if not obs_conflict and not item_conflict:
+                self.items.append(candidate)
+                self.last_powerup_x = spawn_x
+                self.next_powerup_distance = random.uniform(gs.POWERUP_SPAWN_MIN_DIST, gs.POWERUP_SPAWN_MAX_DIST)
+                self.powerup_cooldown = gs.POWERUP_MIN_COOLDOWN_SEC
 
     def _check_collision(self) -> bool:
         if self.dino.invuln_timer > 0.0:
@@ -213,16 +232,18 @@ class LaneGame:
         if self.game_over:
             return
 
-        # Xử lý action từ AI
+        # Xử lý action từ AI (KHÔNG gọi jump_release() ngay lập tức vì sẽ cắt vel_y từ -17.2 xuống -7.0!)
         if action is not None:
             j = action[0] if len(action) > 0 else 0
             d = action[1] if len(action) > 1 else 0
             if j > 0.5:
-                self.dino.jump()
-                self.dino.jump_release()  # AI không giữ phím floaty vô hạn
+                if self.dino.jump():
+                    self.dino._jump_held = False  # Giữ nguyên lực nhảy đầy đủ -17.2 với trọng lực chuẩn
             self.dino.set_duck(d > 0.5)
 
-        # Cập nhật buff timers
+        # Cập nhật buff timers & powerup cooldown
+        if self.powerup_cooldown > 0.0:
+            self.powerup_cooldown = max(0.0, self.powerup_cooldown - dt)
         if self.shield_timer > 0.0:
             self.shield_timer = max(0.0, self.shield_timer - dt)
             if self.shield_timer <= 0.0:
@@ -237,7 +258,7 @@ class LaneGame:
             * self.difficulty_mult,
             gs.OBSTACLE_SPEED_MAX * self.difficulty_mult,
         )
-        self.game_speed = base_speed * (1.45 if self.speed_timer > 0.0 else 1.0)
+        self.game_speed = base_speed * (gs.SPEED_BUFF_MULTIPLIER if self.speed_timer > 0.0 else 1.0)
 
         self.dino.update(jump_held=jump_held, dt=dt)
 
@@ -260,7 +281,8 @@ class LaneGame:
         # Cập nhật chướng ngại vật & vật phẩm
         step = dt * gs.REF_FPS
         self.last_obstacle_x -= self.game_speed * step
-        self.last_item_spawn_x -= self.game_speed * step
+        self.last_coin_spawn_x -= self.game_speed * step
+        self.last_powerup_x -= self.game_speed * step
         self._spawn_obstacle()
         self._spawn_item()
 

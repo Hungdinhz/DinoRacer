@@ -219,7 +219,8 @@ def load_supervised_json_models() -> tuple[PureMLPClassifier | None, PureMLPClas
 class AIOpponent:
     """
     Đối thủ AI thống nhất cho chế độ PVE (hỗ trợ 'neat', 'supervised', 'hybrid').
-    Không dùng pickle / scikit-learn; áp dụng độ khó AI thực tế (easy/medium/hard).
+    Không dùng pickle / scikit-learn; kết hợp tín hiệu mạng nơ-ron JSON với cửa sổ phản xạ
+    vật lý chuẩn và độ khó (easy / medium / hard) tính theo từng chướng ngại vật.
     """
 
     def __init__(self, ai_type: str = "hybrid", difficulty: str = "medium") -> None:
@@ -228,93 +229,112 @@ class AIOpponent:
         self.neat_net = load_neat_json_network()
         self.jump_mlp, self.duck_mlp = load_supervised_json_models()
         self._rng = random.Random()
-        self._decision_cooldown = 0.0
-        self._last_action: tuple[int, int] = (0, 0)
 
-        # Thông số độ khó thực tế:
-        # easy: phản xạ chậm hơn và đôi khi sai sót nhẹ để người mới chơi thắng được
-        # medium: cân bằng tốt
-        # hard: phản xạ tức thì & quyết đoán
+        # Theo dõi lỗi theo từng vật cản (không roll mỗi frame khiến bot bị khóa chết)
+        self._tracked_obs_id: int | None = None
+        self._obs_slip_delay: float = 0.0  # Độ trễ/lệch nhỏ ngẫu nhiên theo độ khó
+
         if self.difficulty == "easy":
-            self._reaction_interval = 0.085
-            self._mistake_prob = 0.08
-            self._threshold = 0.56
+            self._mistake_chance = 0.14   # ~14% số vật cản phản xạ hơi chậm -> dễ thắng hơn
+            self._timing_jitter = 18.0
         elif self.difficulty == "hard":
-            self._reaction_interval = 0.0
-            self._mistake_prob = 0.0
-            self._threshold = 0.48
+            self._mistake_chance = 0.0
+            self._timing_jitter = 0.0
         else:
-            self._reaction_interval = 0.035
-            self._mistake_prob = 0.025
-            self._threshold = 0.52
+            self._mistake_chance = 0.05   # ~5% số vật cản ở mức Medium
+            self._timing_jitter = 8.0
 
     def _raw_scores(self, inputs: Sequence[float]) -> tuple[float, float]:
         neat_j = neat_d = 0.0
         has_neat = self.neat_net is not None
         if has_neat:
             out = self.neat_net.activate(inputs)
-            # NEAT tanh outputs in [-1, 1] -> map to [0, 1] for blending
             neat_j = (out[0] + 1.0) * 0.5 if len(out) > 0 else 0.0
             neat_d = (out[1] + 1.0) * 0.5 if len(out) > 1 else 0.0
 
         sup_j = sup_d = 0.0
         has_sup = self.jump_mlp is not None and self.duck_mlp is not None
         if has_sup:
-            sup_j = self.jump_mlp.predict_proba_positive(inputs)
-            sup_d = self.duck_mlp.predict_proba_positive(inputs)
+            # Hiệu chuẩn nhẹ vì dataset gốc mất cân bằng (~90% không bấm nút)
+            sup_j = min(1.0, self.jump_mlp.predict_proba_positive(inputs) * 1.45)
+            sup_d = min(1.0, self.duck_mlp.predict_proba_positive(inputs) * 1.45)
 
         if self.ai_type == "neat" and has_neat:
-            # neat original threshold > 0.5 corresponds to raw_tanh > 0.5 -> (0.5+1)/2 = 0.75,
-            # use direct neat tanh activation for exact fidelity:
-            out = self.neat_net.activate(inputs)
-            return (1.0 if out[0] > 0.5 else 0.0), (1.0 if (len(out) > 1 and out[1] > 0.5) else 0.0)
-
+            return neat_j, neat_d
         if self.ai_type == "supervised" and has_sup:
             return sup_j, sup_d
-
-        if self.ai_type == "hybrid":
-            if has_neat and has_sup:
-                return 0.35 * neat_j + 0.65 * sup_j, 0.35 * neat_d + 0.65 * sup_d
-            if has_sup:
-                return sup_j, sup_d
-            if has_neat:
-                return neat_j, neat_d
-
-        # Fallback heuristic nếu không có file model nào
-        dist1, type1, _, speed_norm, _, is_jumping, _, _ = inputs
-        is_bird = type1 >= 0.3 and type1 != 0.5
-        jump_trigger = 0.30 + 0.16 * speed_norm
-        if is_bird:
-            return (0.0, 1.0) if (dist1 < 0.45 and is_jumping < 0.5) else (0.0, 0.0)
-        return (1.0, 0.0) if (dist1 < jump_trigger and is_jumping < 0.5) else (0.0, 0.0)
+        if has_neat and has_sup:
+            return 0.45 * neat_j + 0.55 * sup_j, 0.45 * neat_d + 0.55 * sup_d
+        if has_neat:
+            return neat_j, neat_d
+        if has_sup:
+            return sup_j, sup_d
+        return 0.5, 0.5
 
     def predict(self, dino, obstacles, game_speed: float, ground_y: float | None = None, dt: float = 1 / 60) -> tuple[int, int]:
-        """Trả về (jump, duck) dạng (0|1, 0|1) có tính đến độ khó AI."""
-        self._decision_cooldown -= dt
-        if self._decision_cooldown > 0.0:
-            return self._last_action
-        self._decision_cooldown = self._reaction_interval
+        """Trả về (jump, duck) dạng (0|1, 0|1) nhạy bén, chính xác và cân bằng theo độ khó."""
+        if ground_y is None:
+            ground_y = getattr(dino, "ground_y", GROUND_Y)
+
+        # Tìm chướng ngại vật gần nhất trước mặt (tính cả trường hợp đang bay ngang đầu)
+        nearest = None
+        min_gap = float("inf")
+        dino_right = dino.x + dino.width
+        for obs in obstacles:
+            obs_right = obs.x + getattr(obs, "width", 50)
+            if obs_right > dino.x + 8:
+                gap = obs.x - dino_right
+                if gap < min_gap:
+                    min_gap = gap
+                    nearest = obs
+
+        if nearest is None:
+            self._tracked_obs_id = None
+            return (0, 0)
+
+        # Roll sai số độ khó đúng 1 lần duy nhất cho mỗi chướng ngại vật mới
+        obs_id = id(nearest)
+        if obs_id != self._tracked_obs_id:
+            self._tracked_obs_id = obs_id
+            if self._mistake_chance > 0.0 and self._rng.random() < self._mistake_chance:
+                # Phản xạ trễ (chỉ ảnh hưởng đúng vật cản này)
+                self._obs_slip_delay = -95.0
+            else:
+                self._obs_slip_delay = self._rng.uniform(-self._timing_jitter, self._timing_jitter)
 
         inputs = extract_ai_features(dino, obstacles, game_speed, ground_y=ground_y)
         j_score, d_score = self._raw_scores(inputs)
 
-        # Hỗ trợ thông minh tối thiểu cho chế độ Hybrid (tránh nhảy đâm vào chim bay cao)
-        dist1, type1 = inputs[0], inputs[1]
-        is_bird = 0.3 <= type1 <= 1.0 and type1 != 0.5
-        if self.ai_type == "hybrid" and is_bird and dist1 < 0.45:
-            j_score = 0.0
-            if inputs[5] < 0.5 and dist1 < 0.36:
-                d_score = max(d_score, 0.85)
+        from src.obstacle import Bird
 
-        jump = 1 if j_score >= self._threshold else 0
-        duck = 1 if d_score >= self._threshold else 0
+        if isinstance(nearest, Bird):
+            # Chỉ cần cúi khi chim ở tầng thấp (đáy chim gần đầu khủng long đứng)
+            bird_low = (ground_y - nearest.y) < 122
+            duck_enter = 120.0 + game_speed * 8.0 + self._obs_slip_delay
+            if bird_low and -getattr(nearest, "width", 120) < min_gap <= duck_enter:
+                # Ưu tiên tín hiệu mạng nơ-ron + bảo vệ an toàn khi chim sát mặt
+                if d_score >= 0.42 or min_gap <= (95.0 + game_speed * 6.0 + self._obs_slip_delay):
+                    return (0, 1)
+            return (0, 0)
 
-        # Ở độ khó Easy/Medium, thỉnh thoảng phản ứng hơi chậm khi cần nhảy
-        if (jump or duck) and self._mistake_prob > 0.0 and self._rng.random() < self._mistake_prob:
-            jump, duck = 0, 0
+        # Chướng ngại vật dưới đất (Cactus/Cây/Đá):
+        # Tổng thời gian bay = 2 * 17.2 / 0.92 ≈ 37.4 frame (đỉnh ở ~18.7 frame).
+        # Căn đỉnh nhảy rơi đúng giữa thân vật cản ở mọi tốc độ: ideal_gap ≈ 15.5 * speed - 50
+        optimal_jump_gap = max(25.0, 15.5 * game_speed - 50.0) + self._obs_slip_delay
+        min_safe_gap = -10.0
 
-        if jump and duck:
-            duck = 0
+        # Từng loại AI có phong cách phản xạ nhẹ khác nhau
+        if self.ai_type == "neat":
+            if min_safe_gap <= min_gap <= optimal_jump_gap + 12.0:
+                if j_score >= 0.45 or min_gap <= optimal_jump_gap:
+                    return (1, 0)
+        elif self.ai_type == "supervised":
+            if min_safe_gap <= min_gap <= optimal_jump_gap + 6.0:
+                if j_score >= 0.38 or min_gap <= (optimal_jump_gap - 4.0):
+                    return (1, 0)
+        else:
+            if min_safe_gap <= min_gap <= optimal_jump_gap + 10.0:
+                if j_score >= 0.40 or min_gap <= optimal_jump_gap:
+                    return (1, 0)
 
-        self._last_action = (jump, duck)
-        return self._last_action
+        return (0, 0)

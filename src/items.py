@@ -41,11 +41,11 @@ class Item:
 
 
 class Coin(Item):
-    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, y_offset: float = 0.0) -> None:
         super().__init__(x, speed, ground_y=ground_y)
         self.width = gs.COIN_WIDTH
         self.height = gs.COIN_HEIGHT
-        self.base_y = float(ground_y - self.height - 22)
+        self.base_y = float(ground_y - self.height - 22 - y_offset)
         self.y = self.base_y
         self.bonus_points = 2
         self._font = get_cached_font_item("vn", 20, bold=True)

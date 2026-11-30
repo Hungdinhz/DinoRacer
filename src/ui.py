@@ -30,6 +30,7 @@ def clear_game_cache() -> None:
     _bg_cache.clear()
     _tile_cache.clear()
     _icon_cache.clear()
+    _haze_cache.clear()
 
 
 def _get_bg_image(index: int, w: int, h: int) -> Optional[pygame.Surface]:
@@ -40,15 +41,52 @@ def _get_bg_image(index: int, w: int, h: int) -> Optional[pygame.Surface]:
 
 
 def _get_ground_tiles(w: int, h: int) -> list[pygame.Surface]:
+    """
+    Chỉ dùng Tile_02.png (viên đường giữa có mép trái/phải khớp 100%)
+    để ghép thành một mặt đường liền mạch, không có vạch dọc cắt ô như Tile_01/Tile_03.
+    """
     key = (w, h)
     if key not in _tile_cache:
+        from src.paths import get_resource_path
+        import os
+        path = str(get_resource_path("assets", "images", "tiles", "Tile_02.png"))
         tiles = []
-        for idx in (1, 2, 3):
-            img = load_image(f"tiles/Tile_0{idx}.png", (w, h))
-            if img is not None:
-                tiles.append(img)
+        if os.path.exists(path):
+            try:
+                raw = pygame.image.load(path).convert_alpha()
+                # Scale pixel-art sắc nét, giữ nguyên mép liền mạch không mờ biên
+                scaled = pygame.transform.scale(raw, (w, h))
+                tiles.append(scaled)
+            except pygame.error:
+                pass
         _tile_cache[key] = tiles
     return _tile_cache[key]
+
+
+_haze_cache: dict = {}
+
+
+def _get_horizon_haze(w: int, h: int, ground_y: int) -> pygame.Surface:
+    """
+    Lớp sương khí quyển nhẹ (atmospheric depth haze) làm dịu hậu cảnh tối ở vùng đường chạy,
+    giúp khủng long, cây/đá, chim và vật phẩm nổi bật sắc nét hơn hẳn.
+    """
+    key = (w, h, ground_y)
+    if key not in _haze_cache:
+        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        band_top = max(0, ground_y - 260)
+        for y in range(h):
+            if y < band_top:
+                alpha = 32
+            elif y <= ground_y:
+                t_val = (y - band_top) / max(1, ground_y - band_top)
+                alpha = int(32 + 78 * t_val)  # Dịu sáng dần xuống chân trời để vật cản nổi rõ
+            else:
+                alpha = 0
+            if alpha > 0:
+                pygame.draw.line(surf, (225, 232, 245, alpha), (0, y), (w, y))
+        _haze_cache[key] = surf
+    return _haze_cache[key]
 
 
 def _get_small_icon(item_key: str, size: Tuple[int, int]) -> Optional[pygame.Surface]:
@@ -138,34 +176,35 @@ class UILayer:
         self._milestone_timer = gs.MILESTONE_BANNER_DURATION
 
     def draw_environment(self, screen: pygame.Surface, bg_index: int = 1, shake_offset: Tuple[int, int] = (0, 0)) -> None:
-        """Vẽ background parallax và mặt đất kín đáy màn hình (sửa lỗi hở 30px)."""
+        """Vẽ background parallax có sương tách nền và mặt đường liền mạch (không kẻ dọc)."""
         ox, oy = shake_offset
         bg_img = _get_bg_image(bg_index, self.width, self.height)
         if bg_img is not None:
             x1 = -int(self.bg_offset) + ox
             screen.blit(bg_img, (x1, oy))
             screen.blit(bg_img, (x1 + self.width, oy))
-            # Phủ nhẹ bầu trời giúp chướng ngại vật & HUD nổi bật rõ ràng
-            screen.blit(get_overlay_surface(self.width, self.height, (255, 255, 255, 45)), (0, 0))
+            # Phủ lớp sương khí quyển tách nền -> chướng ngại vật cực dễ nhìn
+            screen.blit(_get_horizon_haze(self.width, self.height, self.ground_y), (0, 0))
         else:
             screen.blit(get_gradient_bg(self.width, self.height, bg_index=bg_index), (ox, oy))
 
-        # Mặt đất kéo dài từ (ground_y - 24) xuống hết tận self.height (không còn khoảng hở)
-        tile_top = self.ground_y - 24
+        # Mặt đường liền mạch dùng Tile_02.png lặp liên tục + viền cỏ/đường mượt ở mép trên
+        tile_top = self.ground_y - 20
         tile_h = (self.height - tile_top) + 12
-        tile_w = 120
+        tile_w = 128
         tiles = _get_ground_tiles(tile_w, tile_h)
         if tiles:
-            start_x = -int(self.ground_offset % (tile_w * len(tiles))) + ox
-            idx = 0
+            tile = tiles[0]
+            start_x = -int(self.ground_offset % tile_w) + ox
             x = start_x
             while x < self.width + tile_w:
-                screen.blit(tiles[idx % len(tiles)], (x, tile_top + oy))
+                screen.blit(tile, (x, tile_top + oy))
                 x += tile_w
-                idx += 1
+            # Đường viền sáng mảnh đánh dấu rõ cao độ mặt đất
+            pygame.draw.line(screen, (150, 185, 115), (0, tile_top + 2 + oy), (self.width, tile_top + 2 + oy), 2)
         else:
             pygame.draw.rect(screen, (95, 85, 75), (0, self.ground_y + oy, self.width, self.height - self.ground_y))
-            pygame.draw.line(screen, (60, 50, 45), (0, self.ground_y + oy), (self.width, self.ground_y + oy), 3)
+            pygame.draw.line(screen, (140, 175, 105), (0, self.ground_y + oy), (self.width, self.ground_y + oy), 3)
 
     def draw_score(
         self,

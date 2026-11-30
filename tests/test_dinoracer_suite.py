@@ -293,6 +293,119 @@ class DinoRacerVerificationSuite(unittest.TestCase):
                 menu._draw_ai_lab()
             menu._draw_top_bar((640, 360))
 
+    def test_07_low_bird_ducking_clearance_and_coin_chains(self) -> None:
+        from src.game_manager import GameManager
+        from src.items import Coin
+        from src.obstacle import Bird
+
+        gm = GameManager(self.screen, mode="classic")
+        gm.show_tutorial = False
+
+        # 1. Chim mức thấp nhất (ground_y - 106): cúi PHẢI né 100% ở mọi frame cánh chim
+        gm.dino.duck(True)
+        gm.dino.update(dt=1 / 60)
+        bird = Bird(gm.dino.x, 8.0, ground_y=gm.dino.ground_y, silent=True)
+        bird.y = float(gm.dino.ground_y - 106)
+        for frame_idx in range(7):
+            bird.anim_frame = frame_idx
+            for bx in range(gm.dino.x - 40, gm.dino.x + 80, 12):
+                bird.x = float(bx)
+                gm.obstacles = [bird]
+                gm.game_over = False
+                self.assertFalse(
+                    gm.check_collision(),
+                    f"Ducking Dino must NEVER hit low bird at frame={frame_idx}, x={bx}",
+                )
+
+        # Đứng thẳng thì PHẢI chạm chim thấp (kiểm tra tính công bằng gameplay)
+        gm.dino.duck(False)
+        gm.dino.update(dt=1 / 60)
+        bird.x = float(gm.dino.x - 10)
+        gm.obstacles = [bird]
+        gm.game_over = False
+        self.assertTrue(gm.check_collision(), "Standing Dino should collide with low bird")
+
+        # 2. Kiểm tra sinh chuỗi 3-5 xu liên tiếp và tốc độ SpeedItem = 1.22x
+        gm.reset()
+        gm.show_tutorial = False
+        gm.last_coin_x = -9999.0
+        gm.obstacles = []
+        gm._spawn_item()
+        coins = [it for it in gm.items if isinstance(it, Coin)]
+        self.assertGreaterEqual(len(coins), 3, "Must spawn a coin chain of 3-5 coins")
+        self.assertLessEqual(len(coins), 5)
+
+        gm.speed_timer = 0.0
+        gm.update(dt=1 / 60)
+        normal_spd = gm.game_speed
+        gm.speed_timer = 3.0
+        gm.update(dt=1 / 60)
+        self.assertAlmostEqual(gm.game_speed / normal_spd, 1.22, delta=0.03)
+
+    def test_08_pve_ai_actually_plays_and_shake_stops_after_death(self) -> None:
+        from src.ai_inference import AIOpponent
+        from src.lane_game import LaneGame
+
+        # Cả 3 loại AI (neat, supervised, hybrid) trên mức hard phải nhảy/cúi vượt nhiều vật cản
+        for ai_type in ("neat", "supervised", "hybrid"):
+            lane = LaneGame(1, "ai", dino_folder="ai_dino")
+            opp = AIOpponent(ai_type=ai_type, difficulty="hard")
+            for _ in range(900):  # 15 giây chạy thực tế
+                if lane.game_over:
+                    break
+                act = opp.predict(lane.dino, lane.obstacles, lane.game_speed, ground_y=lane.dino.ground_y, dt=1 / 60)
+                lane.update(action=act, jump_held=False, dt=1 / 60)
+            self.assertGreaterEqual(
+                lane.obstacles_dodged,
+                5,
+                f"AI '{ai_type}' must actively jump/duck and clear obstacles (got {lane.obstacles_dodged})",
+            )
+
+        # Kiểm tra sau khi Bot chết, shake_timer PHẢI giảm về 0.0 sạch sẽ (không rung liên tục)
+        lane = LaneGame(1, "ai", dino_folder="ai_dino")
+        lane.game_over = True
+        lane.shake_timer = 0.25
+        for _ in range(25):
+            lane.update(dt=1 / 60)
+        self.assertEqual(lane.shake_timer, 0.0)
+
+    def test_09_no_coin_obstacle_overlap_and_high_speed_spacing(self) -> None:
+        import config.settings as gs
+        from src.game_manager import GameManager
+        from src.lane_game import LaneGame
+        from src.obstacle import compute_safe_obstacle_gap
+
+        # 1. Khoảng cách tối thiểu giữa vật cản ở mọi tốc độ phải luôn lớn hơn quãng đường 1 cú nhảy (~37.4 * v) + chiều rộng vật cản
+        for spd in (7.5, 11.0, 15.0, 19.0):
+            min_gap, max_gap = compute_safe_obstacle_gap(spd, prev_was_bird=False)
+            jump_air_dist = (2.0 * abs(gs.JUMP_VELOCITY) / gs.GRAVITY) * spd
+            self.assertGreater(
+                min_gap,
+                jump_air_dist + 80.0,
+                f"At speed={spd}, min_gap={min_gap:.1f} must exceed jump distance ({jump_air_dist:.1f}) + margin",
+            )
+            self.assertGreater(max_gap, min_gap)
+            bird_gap, _ = compute_safe_obstacle_gap(spd, prev_was_bird=True)
+            self.assertGreater(bird_gap, min_gap)
+
+        # 2. Chạy mô phỏng 1500 frame (cả Classic và LaneGame ở tốc độ cao) với bất tử -> 0 xu/item nào dính cây/chim!
+        for runner in (GameManager(self.screen, mode="endless"), LaneGame(0, "human")):
+            if hasattr(runner, "show_tutorial"):
+                runner.show_tutorial = False
+            runner.score = 400  # Ép chạy tốc độ cao
+            for _ in range(1500):
+                runner.dino.invuln_timer = 1.0  # Không chết để kiểm tra spawn liên tục
+                runner.update(dt=1 / 60)
+                for it in runner.items:
+                    ir = it.get_rect()
+                    for obs in runner.obstacles:
+                        # Không được chồng chéo ngang với bất kỳ cây/đá/chim nào (cách ít nhất 30px)
+                        overlap_x = (ir.right + 30 > obs.x) and (ir.left - 30 < obs.x + obs.width)
+                        self.assertFalse(
+                            overlap_x,
+                            f"Item {type(it).__name__} at x={ir.x}..{ir.right} collided with {type(obs).__name__} at x={obs.x:.1f}..{obs.x + obs.width:.1f}",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()

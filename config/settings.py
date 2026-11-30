@@ -83,9 +83,20 @@ SWORD_ITEM_HEIGHT = 64
 
 # Thời gian buff tính bằng GIÂY (chuẩn Delta-Time)
 SPEED_BUFF_DURATION = 5.0
+SPEED_BUFF_MULTIPLIER = 1.22  # Tăng tốc 22% mượt mà, dễ kiểm soát (trước là 1.45 quá gắt)
 X2_BUFF_DURATION = 10.0
 SHIELD_BUFF_DURATION = 15.0
 SHIELD_INVULN_DURATION = 1.0  # Bất tử 1 giây sau khi vỡ khiên
+
+# Chuỗi xu & tần suất sinh vật phẩm cân bằng
+COIN_CHAIN_MIN = 3
+COIN_CHAIN_MAX = 5
+COIN_CHAIN_SPACING = 54
+COIN_SPAWN_MIN_DIST = 950.0
+COIN_SPAWN_MAX_DIST = 1550.0
+POWERUP_SPAWN_MIN_DIST = 2500.0
+POWERUP_SPAWN_MAX_DIST = 3900.0
+POWERUP_MIN_COOLDOWN_SEC = 7.0
 
 # Alias tính theo frames @ 60fps cho tương thích
 MAX_SPEED_TIME = int(SPEED_BUFF_DURATION * REF_FPS)

@@ -240,11 +240,12 @@ class Dino:
 
         rect = pygame.Rect(int(self.x), int(self.y), self.width, self.height)
         if self.is_ducking:
-            trim_left, trim_right = 6, 6
-            trim_top = int(self.height * 0.34)
+            # Cúi thấp rõ rệt (khớp với tỷ lệ vẽ 0.72x neo ở chân) để chui dưới mọi con chim
+            trim_left, trim_right = 8, 8
+            trim_top = int(self.height * 0.44)
         else:
             trim_left, trim_right = 15, 15
-            trim_top = 10
+            trim_top = 12
 
         rect.x += trim_left
         rect.width -= (trim_left + trim_right)
@@ -258,21 +259,45 @@ class Dino:
     def _get_current_frame(self) -> Optional[pygame.Surface]:
         anim = self._anim_name()
         num_frames = _ANIM_FRAMES.get(anim, 1)
-        frames = get_sheet(f"{self.folder}/{anim}.png", num_frames, self.width, self.height)
+        if anim == "bow":
+            # Khi cúi: hạ chiều cao xuống 72% và kéo dài nhẹ 108% cho dáng cúi thấp rõ ràng
+            target_w = int(self.width * 1.08)
+            target_h = int(self.height * 0.72)
+        else:
+            target_w = self.width
+            target_h = self.height
+
+        frames = get_sheet(f"{self.folder}/{anim}.png", num_frames, target_w, target_h)
         if not frames and self.folder != "dino":
-            frames = get_sheet(f"dino/{anim}.png", num_frames, self.width, self.height)
+            frames = get_sheet(f"dino/{anim}.png", num_frames, target_w, target_h)
         if not frames:
             return None
         return frames[min(self.anim_frame, len(frames) - 1)]
 
+    def _get_frame_draw_pos(self, frame: pygame.Surface) -> Tuple[int, int]:
+        """Tính vị trí vẽ (neo chân bám sát mặt đất cho cả trạng thái đứng và cúi)."""
+        draw_x = int(self.x)
+        draw_y = int(self.y + (self.height - frame.get_height()))
+        return draw_x, draw_y
+
     def get_mask_info(self):
-        """Trả về (cached_mask, x, y) không tạo lại mask mỗi frame."""
+        """Trả về (cached_mask, x, y) khớp 100% vị trí vẽ thực tế."""
         frame = self._get_current_frame()
         if frame is not None:
-            return get_surface_mask(frame), int(self.x), int(self.y)
+            dx, dy = self._get_frame_draw_pos(frame)
+            return get_surface_mask(frame), dx, dy
         return None, int(self.x), int(self.y)
 
     def draw(self, screen: pygame.Surface) -> None:
+        # Bóng tiếp xúc mặt đất giúp định vị khoảng cách khi nhảy cực rõ
+        altitude = max(0.0, (self.ground_y - self.height) - self.y)
+        shadow_scale = max(0.35, 1.0 - altitude / 240.0)
+        sw = int(56 * shadow_scale)
+        sh = max(6, int(12 * shadow_scale))
+        sx = int(self.x + self.width * 0.5 - sw * 0.5)
+        sy = int(self.ground_y - 12)
+        pygame.draw.ellipse(screen, (25, 22, 32), (sx, sy, sw, sh))
+
         # Hiệu ứng nhấp nháy trong thời gian bất tử sau vỡ khiên
         if self.invuln_timer > 0.0 and int(self.invuln_timer * 18) % 2 == 0:
             return
@@ -280,23 +305,25 @@ class Dino:
         # Vòng hào quang Khiên bảo vệ quanh Khủng Long
         if self.has_shield:
             cx = int(self.x + self.width * 0.5)
-            cy = int(self.y + self.height * (0.65 if self.is_ducking else 0.5))
+            cy = int(self.y + self.height * (0.68 if self.is_ducking else 0.5))
             pulse = int(math.sin(self._aura_phase) * 3)
-            radius = int(self.width * 0.58) + pulse
+            radius = int(self.width * 0.56) + pulse
             pygame.draw.circle(screen, (80, 225, 255), (cx, cy), radius, 3)
             pygame.draw.circle(screen, (180, 245, 255), (cx, cy), max(4, radius - 5), 1)
 
         frame = self._get_current_frame()
         if frame is not None:
+            fx, fy = self._get_frame_draw_pos(frame)
+            fw, fh = frame.get_size()
             if abs(self._scale_x - 1.0) > 0.02 or abs(self._scale_y - 1.0) > 0.02:
-                new_w = max(8, int(self.width * self._scale_x))
-                new_h = max(8, int(self.height * self._scale_y))
+                new_w = max(8, int(fw * self._scale_x))
+                new_h = max(8, int(fh * self._scale_y))
                 scaled = pygame.transform.scale(frame, (new_w, new_h))
-                offset_x = (self.width - new_w) // 2
-                offset_y = self.height - new_h  # Giữ chân luôn bám mặt đất
-                screen.blit(scaled, (int(self.x + offset_x), int(self.y + offset_y)))
+                offset_x = (fw - new_w) // 2
+                offset_y = fh - new_h
+                screen.blit(scaled, (fx + offset_x, fy + offset_y))
             else:
-                screen.blit(frame, (int(self.x), int(self.y)))
+                screen.blit(frame, (fx, fy))
         else:
             rect = self.get_rect()
             pygame.draw.rect(screen, self.color, rect, border_radius=6)
