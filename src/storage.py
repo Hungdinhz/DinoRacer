@@ -24,6 +24,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "difficulty": "normal",
     "ai_difficulty": "medium",
     "skin_dino": "dino",
+    "selected_map": "valley",  # 'valley' | 'desert' | 'volcano' | 'glacier' | 'cyber' | 'cycle'
     "language": "vi",
     "fullscreen": False,
     "touch_controls": "auto",  # 'auto' | 'on' | 'off'
@@ -41,6 +42,10 @@ DEFAULT_PROFILE: dict[str, Any] = {
     },
     "coins": 0,
     "unlocked_skins": ["dino"],
+    "maps_played": [],
+    "chests_opened": 0,
+    "total_double_jumps": 0,
+    "cyber_best": 0,
     "total_games": 0,
     "total_obstacles": 0,
     "best_time_attack_obstacles": 0,
@@ -176,13 +181,27 @@ class GameSettingsStore:
 
     @property
     def skin_dino(self) -> str:
+        from config.settings import get_valid_skin_ids
         val = self._data.get("skin_dino", "dino")
-        return val if val in ("dino", "dino2", "dino3") else "dino"
+        return val if val in get_valid_skin_ids() else "dino"
 
     @skin_dino.setter
     def skin_dino(self, val: str) -> None:
-        if val in ("dino", "dino2", "dino3"):
+        from config.settings import get_valid_skin_ids
+        if val in get_valid_skin_ids():
             self._data["skin_dino"] = val
+
+    @property
+    def selected_map(self) -> str:
+        from src.maps import VALID_MAP_SELECTIONS
+        val = self._data.get("selected_map", "valley")
+        return val if val in VALID_MAP_SELECTIONS else "valley"
+
+    @selected_map.setter
+    def selected_map(self, val: str) -> None:
+        from src.maps import VALID_MAP_SELECTIONS
+        if val in VALID_MAP_SELECTIONS:
+            self._data["selected_map"] = val
 
     @property
     def language(self) -> str:
@@ -330,6 +349,10 @@ class PlayerProfileStore:
         coins_earned: int = 0,
         won_pve: bool | None = None,
         training_samples_added: int = 0,
+        maps_visited: list[str] | None = None,
+        chests_opened: int = 0,
+        double_jumps_used: int = 0,
+        cyber_score: int = 0,
     ) -> tuple[bool, list[dict[str, Any]]]:
         """
         Ghi nhận kết quả một ván chơi, cập nhật kỷ lục, xu, thống kê và mở khóa thành tựu.
@@ -340,6 +363,16 @@ class PlayerProfileStore:
         self._data["total_obstacles"] = int(self._data.get("total_obstacles", 0)) + max(0, int(obstacles_dodged))
         if coins_earned > 0:
             self._data["coins"] = self.coins + int(coins_earned)
+        if maps_visited:
+            played = set(self._data.get("maps_played", []))
+            played.update(maps_visited)
+            self._data["maps_played"] = sorted(played)
+        if chests_opened > 0:
+            self._data["chests_opened"] = int(self._data.get("chests_opened", 0)) + int(chests_opened)
+        if double_jumps_used > 0:
+            self._data["total_double_jumps"] = int(self._data.get("total_double_jumps", 0)) + int(double_jumps_used)
+        if cyber_score > int(self._data.get("cyber_best", 0)):
+            self._data["cyber_best"] = int(cyber_score)
         if mode == "time_attack":
             prev_ta = int(self._data.get("best_time_attack_obstacles", 0))
             if obstacles_dodged > prev_ta:
@@ -363,6 +396,11 @@ class PlayerProfileStore:
             data=self._data["training_samples"],
             time_attack=self._data["best_time_attack_obstacles"],
             streak=self._data["best_win_streak"],
+            maps_count=len(self._data.get("maps_played", [])),
+            chests=int(self._data.get("chests_opened", 0)),
+            skins=len(self.unlocked_skins()),
+            cyber_score=int(self._data.get("cyber_best", 0)),
+            double_jumps=int(self._data.get("total_double_jumps", 0)),
         )
         return is_new_hs, newly
 

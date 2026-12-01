@@ -52,7 +52,8 @@ def extract_ai_features(dino, obstacles, game_speed: float, ground_y: float | No
     from src.obstacle import Bird
 
     dist1 = max(0.0, min(min_dist / 500.0, 1.0))
-    if isinstance(nearest, Bird):
+    is_aerial = getattr(nearest, "role", None) == "aerial" or isinstance(nearest, Bird)
+    if is_aerial:
         bird_dist_from_ground = ground_y - nearest.y
         height_ratio = max(0.0, min(bird_dist_from_ground / 130.0, 1.0))
         type1 = 0.3 + height_ratio * 0.7
@@ -245,7 +246,7 @@ class AIOpponent:
         # - Medium : đạt chắc chắn > 1000đ (~145 vật cản), sau đó có xác suất lỡ nhịp nhẹ -> ~1050 - 1700đ
         # - Hard   : Pro Boss (2500 - 4000+ điểm), không lỡ nhịp ngẫu nhiên
         if self.difficulty == "easy":
-            self._safe_obstacles = 62
+            self._safe_obstacles = 76
             self._mistake_chance = 0.085
             self._timing_jitter = 6.0
         elif self.difficulty == "hard":
@@ -332,20 +333,20 @@ class AIOpponent:
 
         obs_w = getattr(nearest, "width", 65)
         obs_right = nearest.x + obs_w
+        obs_eff_speed = float(game_speed) * float(getattr(nearest, "speed_mult", 1.0))
+        is_aerial = getattr(nearest, "role", None) == "aerial" or isinstance(nearest, Bird)
 
-        if isinstance(nearest, Bird):
+        if is_aerial:
             bird_low = (ground_y - nearest.y) < 126
-            # Vào tư thế cúi sớm khi chim tới gần VÀ GIỮ CÚI CHO TỚI KHI ĐUÔI CHIM VƯỢT HẲN SAU LƯNG (obs_right > dino.x - 18)!
-            duck_enter = 115.0 + game_speed * 9.0 + self._obs_slip_delay
+            # Vào tư thế cúi sớm khi vật cản bay tới gần VÀ GIỮ CÚI CHO TỚI KHI ĐUÔI VƯỢT HẲN SAU LƯNG!
+            duck_enter = 115.0 + obs_eff_speed * 9.0 + self._obs_slip_delay
             if bird_low and obs_right > (dino.x - 18) and min_gap <= duck_enter:
-                if min_gap <= (95.0 + game_speed * 7.5 + self._obs_slip_delay) or d_score >= 0.35:
+                if min_gap <= (95.0 + obs_eff_speed * 7.5 + self._obs_slip_delay) or d_score >= 0.35:
                     return (0, 1)
             return (0, 0)
 
-        # Chướng ngại vật dưới đất (Cactus/Cây/Đá):
-        # Đỉnh nhảy rơi đúng chính giữa vật cản: ideal_gap = 15.5 * speed - 48
-        # Khi AI đang trên không (từ cú nhảy trước), nếu cây mới đã gần -> bật fast-fall (0, 1) để tiếp đất sớm!
-        optimal_jump_gap = max(28.0, 15.5 * game_speed - 48.0) + self._obs_slip_delay
+        # Chướng ngại vật dưới đất (tính theo tốc độ thực tế cho cả Tumbleweed lăn nhanh):
+        optimal_jump_gap = max(28.0, 15.5 * obs_eff_speed - 48.0) + self._obs_slip_delay
         if dino.is_jumping:
             # Nếu đang rơi xuống mà cây phía trước còn khá gần -> rơi nhanh để sẵn sàng bật nhảy ngay
             if dino.vel_y > 0.0 and 0.0 < min_gap <= optimal_jump_gap + 75.0:

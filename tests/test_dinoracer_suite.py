@@ -481,6 +481,269 @@ class DinoRacerVerificationSuite(unittest.TestCase):
         self.assertNotIn("difficulty", setting_keys)
         self.assertNotIn("ai_difficulty", setting_keys)
 
+    def test_11_all_maps_assets_duck_clearance_and_biome_cycle(self) -> None:
+        from src.assets_loader import load_image
+        from src.game_manager import GameManager
+        from src.maps import MAP_ORDER, get_map_config
+        from src.obstacle import Bird, HoverWispObstacle
+
+        for mid in MAP_ORDER:
+            cfg = get_map_config(mid)
+            self.assertIsNotNone(load_image(cfg.tile_path), f"Missing ground tile for map '{mid}'")
+            if cfg.bg_far_path:
+                self.assertIsNotNone(load_image(cfg.bg_far_path), f"Missing bg_far for map '{mid}'")
+            if cfg.bg_mid_path:
+                self.assertIsNotNone(load_image(cfg.bg_mid_path), f"Missing bg_mid for map '{mid}'")
+            for sp in cfg.ground_sprites:
+                self.assertIsNotNone(load_image(sp), f"Missing ground obstacle '{sp}' for map '{mid}'")
+            for af in cfg.aerial_frames:
+                self.assertIsNotNone(load_image(af), f"Missing aerial frame '{af}' for map '{mid}'")
+            if cfg.special_sprite:
+                self.assertIsNotNone(load_image(cfg.special_sprite), f"Missing special sprite for map '{mid}'")
+
+            # Kiểm tra mọi sinh vật bay của từng map: cúi chui lọt 100%, đứng chạm chuẩn
+            gm = GameManager(self.screen, mode="classic", map_id=mid)
+            gm.show_tutorial = False
+            gm.dino.duck(True)
+            gm.dino.update(dt=1 / 60)
+            aerial = Bird(gm.dino.x, 8.0, ground_y=gm.dino.ground_y, silent=True, map_id=mid)
+            aerial.y = float(gm.dino.ground_y - 106)
+            for f_idx in range(len(cfg.aerial_frames)):
+                aerial.anim_frame = f_idx
+                for bx in range(gm.dino.x - 36, gm.dino.x + 76, 14):
+                    aerial.x = float(bx)
+                    gm.obstacles = [aerial]
+                    gm.game_over = False
+                    self.assertFalse(
+                        gm.check_collision(),
+                        f"Map '{mid}' low aerial hit ducking Dino at frame={f_idx}, x={bx}",
+                    )
+
+            gm.dino.duck(False)
+            gm.dino.update(dt=1 / 60)
+            aerial.x = float(gm.dino.x - 6)
+            gm.obstacles = [aerial]
+            gm.game_over = False
+            self.assertTrue(gm.check_collision(), f"Map '{mid}' standing Dino must hit low aerial")
+
+        # Kiểm tra riêng HoverWispObstacle của Volcano khi cúi ở điểm thấp nhất sóng sin
+        gm_v = GameManager(self.screen, mode="classic", map_id="volcano")
+        gm_v.show_tutorial = False
+        gm_v.dino.duck(True)
+        gm_v.dino.update(dt=1 / 60)
+        wisp = HoverWispObstacle(gm_v.dino.x, 8.0, ground_y=gm_v.dino.ground_y, silent=True, map_id="volcano")
+        wisp._base_y = float(gm_v.dino.ground_y - 110)
+        wisp.y = wisp._base_y + 4.0  # Đỉnh thấp nhất của dao động sin
+        gm_v.obstacles = [wisp]
+        self.assertFalse(gm_v.check_collision(), "Ducking Dino must clear Volcano Lava Wisp at lowest sine point")
+
+        # Kiểm tra Endless Auto-Cycle tự động chuyển đủ 5 map theo mốc 300 điểm
+        gm_cyc = GameManager(self.screen, mode="endless", map_id="cycle")
+        self.assertEqual(gm_cyc.map_id, "valley")
+        gm_cyc._add_score(300)
+        self.assertEqual(gm_cyc.map_id, "desert")
+        gm_cyc._add_score(300)
+        self.assertEqual(gm_cyc.map_id, "volcano")
+        gm_cyc._add_score(300)
+        self.assertEqual(gm_cyc.map_id, "glacier")
+        gm_cyc._add_score(300)
+        self.assertEqual(gm_cyc.map_id, "cyber")
+        self.assertEqual(len(gm_cyc.maps_visited), 5)
+
+    def test_12_unique_skins_passives_and_persistence(self) -> None:
+        import config.settings as gs
+        from src.assets_loader import get_sheet
+        from src.game_manager import GameManager
+        from src.items import Shield, SpeedItem
+        from src.storage import get_profile, get_settings, reset_stores
+
+        self.assertEqual(len(gs.SKIN_CATALOG), 8)
+        base_move = get_sheet("dino/move.png", 6, 80, 80)[0]
+        base_mask = pygame.mask.from_surface(base_move)
+
+        for entry in gs.SKIN_CATALOG:
+            sid = entry["id"]
+            self.assertEqual(len(get_sheet(f"{sid}/idle.png", 3, 80, 80)), 3, f"{sid}/idle.png invalid")
+            self.assertEqual(len(get_sheet(f"{sid}/move.png", 6, 80, 80)), 6, f"{sid}/move.png invalid")
+            self.assertEqual(len(get_sheet(f"{sid}/jump.png", 4, 80, 80)), 4, f"{sid}/jump.png invalid")
+            self.assertEqual(len(get_sheet(f"{sid}/bow.png", 6, 86, 58)), 6, f"{sid}/bow.png invalid")
+            self.assertEqual(len(get_sheet(f"{sid}/slash_sword.png", 7, 180, 120)), 7, f"{sid}/slash_sword.png invalid")
+
+            if sid not in ("dino", "dino2", "dino3"):
+                # Xác minh silhouette 5 skin mới thực sự khác biệt so với khủng long gốc
+                cur_move = get_sheet(f"{sid}/move.png", 6, 80, 80)[0]
+                cur_mask = pygame.mask.from_surface(cur_move)
+                xor_mask = base_mask.copy()
+                xor_mask.erase(cur_mask, (0, 0))
+                rev_mask = cur_mask.copy()
+                rev_mask.erase(base_mask, (0, 0))
+                diff_pixels = xor_mask.count() + rev_mask.count()
+                self.assertGreater(diff_pixels, 600, f"Unique skin '{sid}' must have a distinct silhouette from dino")
+
+        # Kiểm tra mua skin mới, chọn map mới & lưu bền vững qua reset_stores()
+        p = get_profile()
+        p.add_coins(500)
+        self.assertTrue(p.unlock_skin("ghost_knight", 250))
+        self.assertTrue(p.unlock_skin("cyber_bot", 150))
+        s = get_settings()
+        s.skin_dino = "ghost_knight"
+        s.selected_map = "cyber"
+        s.save()
+
+        reset_stores()
+        self.assertEqual(get_settings().skin_dino, "ghost_knight")
+        self.assertEqual(get_settings().selected_map, "cyber")
+
+        # Kiểm tra chỉ số thụ động hoạt động thực tế
+        gm_gk = GameManager(self.screen, mode="classic", map_id="valley")
+        self.assertEqual(gm_gk.dino.sword_charges, 1, "ghost_knight must start with +1 sword")
+        gm_gk.dino.has_shield = True
+        gm_gk.dino.trigger_shield_break()
+        self.assertAlmostEqual(gm_gk.dino.invuln_timer, gs.SHIELD_INVULN_DURATION + 0.4, delta=0.01)
+
+        s = get_settings()
+        s.skin_dino = "dino2"
+        s.save()
+        gm_d2 = GameManager(self.screen, mode="classic", map_id="valley")
+        gm_d2.show_tutorial = False
+        gm_d2.items = [SpeedItem(gm_d2.dino.x + 10, 8.0, ground_y=gm_d2.dino.ground_y)]
+        gm_d2.check_items()
+        self.assertAlmostEqual(gm_d2.speed_timer, gs.SPEED_BUFF_DURATION + 2.0, delta=0.05)
+
+        s.skin_dino = "dino3"
+        s.save()
+        gm_d3 = GameManager(self.screen, mode="classic", map_id="valley")
+        gm_d3.show_tutorial = False
+        gm_d3.items = [Shield(gm_d3.dino.x + 10, 8.0, ground_y=gm_d3.dino.ground_y)]
+        gm_d3.check_items()
+        self.assertAlmostEqual(gm_d3.shield_timer, gs.SHIELD_BUFF_DURATION + 3.0, delta=0.05)
+
+    def test_13_new_items_mechanics_and_shared_track(self) -> None:
+        import config.settings as gs
+        from src.game_manager import GameManager
+        from src.items import Coin, DoubleJumpItem, MagnetItem, MysteryChestItem, SlowMoItem
+        from src.lane_game import LaneGame
+        from src.track_generator import SharedTrack
+
+        gm = GameManager(self.screen, mode="classic", map_id="valley")
+        gm.show_tutorial = False
+
+        # 1. MagnetItem kéo xu trong bán kính lại gần và thu thập được
+        gm.items = [MagnetItem(gm.dino.x + 10, 8.0, ground_y=gm.dino.ground_y)]
+        gm.check_items()
+        self.assertGreater(gm.magnet_timer, 7.0)
+        far_coin = Coin(gm.dino.x + 210, 8.0, ground_y=gm.dino.ground_y, y_offset=60.0)
+        gm.items = [far_coin]
+        start_x = far_coin.x
+        gm.update(dt=1 / 60)
+        self.assertLess(far_coin.x, start_x - 10.0, "Magnet must actively pull nearby coins toward Dino")
+
+        # 2. SlowMoItem làm chậm tốc độ còn 0.75x
+        gm.reset()
+        gm.show_tutorial = False
+        gm.update(dt=1 / 60)
+        normal_spd = gm.game_speed
+        gm.items = [SlowMoItem(gm.dino.x + 10, 8.0, ground_y=gm.dino.ground_y)]
+        gm.check_items()
+        gm.update(dt=1 / 60)
+        self.assertAlmostEqual(gm.game_speed / normal_spd, gs.SLOWMO_SPEED_MULTIPLIER, delta=0.03)
+
+        # 3. DoubleJumpItem cho phép nhảy lần 2 trên không (chặn lần 3) & reset khi tiếp đất
+        gm.reset()
+        gm.show_tutorial = False
+        gm.items = [DoubleJumpItem(gm.dino.x + 10, 8.0, ground_y=gm.dino.ground_y)]
+        gm.check_items()
+        self.assertTrue(gm.dino.double_jump_enabled)
+        gm.dino.jump_press()
+        for _ in range(10):
+            gm.dino.update(jump_held=False, dt=1 / 60)
+        self.assertTrue(gm.dino.is_jumping)
+        gm.dino.jump_press()
+        self.assertTrue(gm.dino.just_double_jumped, "DoubleJump must trigger mid-air second jump")
+        self.assertAlmostEqual(gm.dino.vel_y, gs.DOUBLE_JUMP_VELOCITY, delta=0.01)
+        # Không thể nhảy lần 3 trên không
+        gm.dino.just_double_jumped = False
+        gm.dino.vel_y = 2.0
+        gm.dino.jump_press()
+        self.assertFalse(gm.dino.just_double_jumped, "Must NOT allow triple jump in one airtime")
+
+        # 4. MysteryChestItem trao phần thưởng và tăng chests_opened
+        gm.reset()
+        gm.show_tutorial = False
+        gm.items = [MysteryChestItem(gm.dino.x + 10, 8.0, ground_y=gm.dino.ground_y)]
+        gm.check_items()
+        self.assertEqual(gm.chests_opened, 1)
+        self.assertGreater(gm.score, 0)
+
+        # 5. SharedTrack đồng bộ 100% 2 làn trên mọi Map mới
+        for mid in ("desert", "volcano", "glacier", "cyber"):
+            shared = SharedTrack(seed=777123, difficulty_mult=1.0, map_id=mid)
+            l1 = LaneGame(0, "human", track=shared)
+            l2 = LaneGame(1, "human", track=shared)
+            seen1, seen2 = [], []
+            for _ in range(420):
+                l1.dino.invuln_timer = 1.0
+                l2.dino.invuln_timer = 1.0
+                p1, p2 = len(l1.obstacles), len(l2.obstacles)
+                l1.update(dt=1 / 60)
+                l2.update(dt=1 / 60)
+                for o in l1.obstacles[p1:]:
+                    seen1.append((type(o).__name__, round(o.y, 1), o.map_id))
+                for o in l2.obstacles[p2:]:
+                    seen2.append((type(o).__name__, round(o.y, 1), o.map_id))
+            n = min(len(seen1), len(seen2))
+            self.assertGreaterEqual(n, 3, f"SharedTrack on '{mid}' must spawn obstacles")
+            self.assertEqual(seen1[:n], seen2[:n], f"SharedTrack 2-lane sync failed on map '{mid}'")
+
+    def test_14_ai_plays_all_new_maps_and_menu_v2_smoke(self) -> None:
+        from src.ai_inference import AIOpponent
+        from src.game_manager import GameManager
+        from src.lane_game import LaneGame
+        from src.menu import Menu
+        from src.track_generator import SharedTrack
+
+        # AI (hard) phải vượt vật cản tốt trên cả 4 map mới (kể cả Tumbleweed & Lava Wisp)
+        for mid in ("desert", "volcano", "glacier", "cyber"):
+            track = SharedTrack(seed=2026, difficulty_mult=1.0, map_id=mid)
+            lane = LaneGame(1, "ai", dino_folder="ai_dino", track=track)
+            opp = AIOpponent(ai_type="hybrid", difficulty="hard")
+            for _ in range(900):
+                if lane.game_over:
+                    break
+                act = opp.predict(lane.dino, lane.obstacles, lane.game_speed, ground_y=lane.dino.ground_y, dt=1 / 60)
+                lane.update(action=act, jump_held=False, dt=1 / 60)
+            self.assertGreaterEqual(
+                lane.obstacles_dodged,
+                5,
+                f"AI must reliably play and dodge obstacles on map '{mid}' (got {lane.obstacles_dodged})",
+            )
+
+            # Render smoke test môi trường 2 lớp parallax + thời tiết
+            gm = GameManager(self.screen, mode="endless", map_id=mid)
+            gm.show_tutorial = False
+            gm.magnet_timer = 5.0
+            gm.slowmo_timer = 3.0
+            gm.double_jump_timer = 6.0
+            gm.shield_timer = 8.0
+            gm.x2_timer = 4.0
+            gm.dino.sword_charges = 2
+            for _ in range(30):
+                gm.update(dt=1 / 60)
+                gm.draw(mouse_pos=(640, 360))
+
+        # Smoke test Menu v2 (Shop trang 1 & trang 2, Info 2 cột 9 item, Solo/PVE/PVP Map Selector)
+        menu = Menu(self.screen)
+        for page in (0, 1):
+            menu._set_state(Menu.STATE_SHOP)
+            menu.shop_page = page
+            menu._draw_shop((640, 360))
+            self.assertEqual(len(menu._shop_rects), 4)
+        menu._set_state(Menu.STATE_INFO)
+        menu._draw_info()
+        menu._set_state(Menu.STATE_SOLO)
+        menu._draw_solo((640, 360))
+        self.assertTrue(any(grp == "selected_map" for _, grp, _ in menu._option_pills))
+
 
 if __name__ == "__main__":
     unittest.main()

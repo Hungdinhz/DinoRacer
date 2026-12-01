@@ -33,6 +33,18 @@ class Dino:
         self.has_shield: bool = False
         self.invuln_timer: float = 0.0  # Giây bất tử sau khi vỡ khiên
         self.sword_charges: int = 0
+        self.double_jump_enabled: bool = False
+        self.magnet_active: bool = False
+        self._air_jumps_used: int = 0
+        self.just_double_jumped: bool = False
+
+        # Chỉ số thụ động từ Skin & Hiệu ứng vật lý môi trường theo Map
+        skin_meta = gs.get_skin_meta(folder)
+        self.passive: dict = dict(skin_meta.get("passive", {}))
+        self.trail_colors: list[Tuple[int, int, int]] = list(skin_meta.get("trail_colors", [(215, 200, 175)]))
+        self.map_gravity_mult: float = 1.0
+        self.map_coyote_bonus: float = 0.0
+        self.map_fast_fall_mult: float = 1.0
 
         self.color: Tuple[int, int, int] = gs.DINO_COLOR
         self.folder: str = folder
@@ -92,10 +104,32 @@ class Dino:
             return True
         return False
 
+    def apply_map_physics(self, map_cfg) -> None:
+        """Áp dụng thông số vật lý môi trường nhẹ từ bản đồ hiện tại."""
+        self.map_gravity_mult = float(getattr(map_cfg, "gravity_mult", 1.0))
+        self.map_coyote_bonus = float(getattr(map_cfg, "coyote_bonus_sec", 0.0))
+        self.map_fast_fall_mult = float(getattr(map_cfg, "fast_fall_mult", 1.0))
+
     def jump_press(self) -> None:
-        """Xử lý khi người chơi nhấn phím/nút Nhảy (hỗ trợ Jump Buffer kể cả đang trên không)."""
+        """Xử lý khi người chơi nhấn phím/nút Nhảy (hỗ trợ Jump Buffer & Nhảy Kép trên không)."""
         if not self.is_ducking and (self.is_on_ground or self._coyote_timer > 0.0):
             self.jump()
+        elif self.is_jumping and self.double_jump_enabled and self._air_jumps_used < 1:
+            # Kích hoạt Nhảy Kép (Double Jump) giữa không trung!
+            self._air_jumps_used += 1
+            self.vel_y = gs.DOUBLE_JUMP_VELOCITY
+            self.is_ducking = False
+            self._pending_duck = False
+            self._fast_fall = False
+            self._jump_held = True
+            self._jump_buffer_timer = 0.0
+            self.just_double_jumped = True
+            self.anim_frame = 0
+            self.anim_timer = 0.0
+            self._scale_x = 0.84
+            self._scale_y = 1.18
+            if not self.silent:
+                play_sound("double_jump", volume=0.78)
         else:
             # Ghi nhớ yêu cầu nhảy để bật ngay khi vừa chạm đất
             self._jump_buffer_timer = gs.JUMP_BUFFER_SEC
@@ -135,9 +169,9 @@ class Dino:
             self._pending_duck = should_duck
 
     def trigger_shield_break(self) -> None:
-        """Kích hoạt khiên vỡ + thời gian bất tử ngắn để tránh chết ngay bởi cùng 1 vật cản."""
+        """Kích hoạt khiên vỡ + thời gian bất tử ngắn (có cộng thêm passive skin)."""
         self.has_shield = False
-        self.invuln_timer = gs.SHIELD_INVULN_DURATION
+        self.invuln_timer = gs.SHIELD_INVULN_DURATION + float(self.passive.get("invuln_bonus_sec", 0.0))
         if not self.silent:
             play_sound("shield_broken", volume=0.85)
 
@@ -175,6 +209,7 @@ class Dino:
         dt = max(0.0, min(dt, gs.MAX_DT))
         step = dt * gs.REF_FPS  # 1.0 ở 60 FPS, 0.5 ở 120 FPS -> quỹ đạo giống nhau tuyệt đối
         self.just_landed = False
+        self.just_double_jumped = False
         self._aura_phase += dt * 5.0
 
         if self.invuln_timer > 0.0:
@@ -186,12 +221,14 @@ class Dino:
         ground_level = float(self.ground_y - self.height)
 
         if self.is_jumping:
+            skin_ff = float(self.passive.get("fast_fall_mult", 1.0))
+            skin_float = float(self.passive.get("jump_float_mult", 1.0))
             if self._fast_fall:
-                gravity = gs.FAST_FALL_GRAVITY
+                gravity = gs.FAST_FALL_GRAVITY * skin_ff * self.map_fast_fall_mult
             elif (jump_held or self._jump_held) and self.vel_y < 0.0:
-                gravity = gs.JUMP_HOLD_GRAVITY
+                gravity = gs.JUMP_HOLD_GRAVITY * skin_float * self.map_gravity_mult
             else:
-                gravity = gs.GRAVITY
+                gravity = gs.GRAVITY * self.map_gravity_mult
 
             # Tích phân bán-ẩn (semi-implicit / midpoint) cho quỹ đạo ổn định mọi FPS
             prev_vel = self.vel_y
@@ -203,9 +240,14 @@ class Dino:
                 self.vel_y = 0.0
                 self.is_jumping = False
                 self.is_on_ground = True
+                self._air_jumps_used = 0
                 self._fast_fall = False
                 self._jump_held = False
-                self._coyote_timer = gs.COYOTE_TIME_SEC
+                self._coyote_timer = (
+                    gs.COYOTE_TIME_SEC
+                    + float(self.passive.get("coyote_bonus_sec", 0.0))
+                    + self.map_coyote_bonus
+                )
                 self.just_landed = True
                 self._scale_x = 1.14
                 self._scale_y = 0.86
@@ -313,10 +355,23 @@ class Dino:
         if self.invuln_timer > 0.0 and int(self.invuln_timer * 18) % 2 == 0:
             return
 
-        # Vòng hào quang Khiên bảo vệ quanh Khủng Long
+        # Vòng hào quang Khiên bảo vệ / Nam châm / Nhảy kép quanh nhân vật
+        cx = int(self.x + self.width * 0.5)
+        cy = int(self.y + self.height * (0.68 if self.is_ducking else 0.5))
+        if self.magnet_active:
+            mag_pulse = int((self._aura_phase * 10) % 16)
+            pygame.draw.circle(screen, (255, 200, 70), (cx, cy), int(self.width * 0.62) + mag_pulse // 2, 2)
+        if self.double_jump_enabled and self._air_jumps_used == 0:
+            wing_bob = int(math.sin(self._aura_phase * 1.4) * 3)
+            pygame.draw.arc(
+                screen,
+                (125, 240, 255),
+                (cx - 38, cy - 22 + wing_bob, 28, 28),
+                1.6,
+                4.4,
+                3,
+            )
         if self.has_shield:
-            cx = int(self.x + self.width * 0.5)
-            cy = int(self.y + self.height * (0.68 if self.is_ducking else 0.5))
             pulse = int(math.sin(self._aura_phase) * 3)
             radius = int(self.width * 0.56) + pulse
             pygame.draw.circle(screen, (80, 225, 255), (cx, cy), radius, 3)

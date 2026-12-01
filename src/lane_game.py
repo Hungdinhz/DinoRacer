@@ -14,7 +14,18 @@ from src.assets_loader import play_sound
 from src.data_collector import get_collector
 from src.dino import Dino
 from src.i18n import t
-from src.items import Coin, Shield, SpeedItem, SwordItem, X2Item
+from src.items import (
+    Coin,
+    DoubleJumpItem,
+    MagnetItem,
+    MysteryChestItem,
+    Shield,
+    SlowMoItem,
+    SpeedItem,
+    SwordItem,
+    X2Item,
+)
+from src.maps import get_map_config
 from src.obstacle import (
     Bird,
     Cactus,
@@ -46,6 +57,7 @@ class LaneGame:
         difficulty_mult: float = 1.0,
         seed: Optional[int] = None,
         track: Optional[SharedTrack] = None,
+        map_id: Optional[str] = None,
     ) -> None:
         self.lane_index = lane_index
         self.player_type = player_type
@@ -54,6 +66,13 @@ class LaneGame:
         self.difficulty_mult = difficulty_mult
         self.seed = seed
         self._external_track = track
+        if map_id is not None:
+            self.map_id = get_map_config(map_id).id
+        elif track is not None:
+            self.map_id = track.map_id
+        else:
+            sel = getattr(get_settings(), "selected_map", "valley")
+            self.map_id = "valley" if sel == "cycle" else get_map_config(sel).id
 
         if dino_folder is None:
             dino_folder = get_settings().skin_dino if player_type == "human" else "ai_dino"
@@ -72,28 +91,39 @@ class LaneGame:
             self.seed = seed
         if track is not None:
             self._external_track = track
+            self.map_id = track.map_id
         self.track: SharedTrack = (
             self._external_track
             if self._external_track is not None
-            else SharedTrack(seed=self.seed, difficulty_mult=self.difficulty_mult)
+            else SharedTrack(seed=self.seed, difficulty_mult=self.difficulty_mult, map_id=self.map_id)
         )
+        self.map_id = self.track.map_id
+        self.map_cfg = get_map_config(self.map_id)
         self.distance_traveled: float = 0.0
         self._next_obs_idx: int = 0
         self._next_item_idx: int = 0
 
         self.dino = Dino(x=gs.DINO_X, folder=self.dino_folder, ground_y=GROUND_Y_LANE)
+        self.dino.apply_map_physics(self.map_cfg)
+        self.dino.sword_charges += int(self.dino.passive.get("start_swords", 0))
         self.obstacles: list = []
         self.items: list = []
         self.score: int = 0
         self.obstacles_dodged: int = 0
         self.coins_earned: int = 0
-        self.game_speed: float = gs.OBSTACLE_SPEED_MIN * self.difficulty_mult
+        self.chests_opened: int = 0
+        self.double_jumps_used: int = 0
+        self.game_speed: float = gs.OBSTACLE_SPEED_MIN * self.difficulty_mult * self.map_cfg.speed_mult
         self.game_over: bool = False
 
         # Buff timers tính bằng giây
         self.shield_timer: float = 0.0
         self.speed_timer: float = 0.0
         self.x2_timer: float = 0.0
+        self.magnet_timer: float = 0.0
+        self.slowmo_timer: float = 0.0
+        self._slowmo_pending: float = 0.0
+        self.double_jump_timer: float = 0.0
         self.shake_timer: float = 0.0
         self._data_saved: bool = False
         self._sample_accum: float = 0.0
@@ -180,32 +210,93 @@ class LaneGame:
 
     def _check_items(self) -> None:
         dino_rect = self.dino.get_rect()
+        passive = self.dino.passive
         for it in list(self.items):
             if not dino_rect.colliderect(it.get_rect()):
                 continue
             mult = 2 if self.x2_timer > 0.0 else 1
             if isinstance(it, Coin):
+                bonus_coin = 1 if (
+                    passive.get("bonus_coin_chance", 0.0) > 0.0
+                    and random.random() < float(passive["bonus_coin_chance"])
+                ) else 0
                 self.score += it.bonus_points * mult
-                self.coins_earned += 1 * mult
+                self.coins_earned += (1 + bonus_coin) * mult
                 play_sound("coin", volume=0.65)
             elif isinstance(it, Shield):
                 self.dino.has_shield = True
-                self.shield_timer = gs.SHIELD_BUFF_DURATION
+                self.shield_timer = gs.SHIELD_BUFF_DURATION + float(passive.get("shield_bonus_sec", 0.0))
                 self.score += it.bonus_points
                 play_sound("item_pickup", volume=0.75)
             elif isinstance(it, SpeedItem):
-                self.speed_timer = gs.SPEED_BUFF_DURATION
+                self.speed_timer = gs.SPEED_BUFF_DURATION + float(passive.get("speed_bonus_sec", 0.0))
+                self.slowmo_timer = 0.0
                 self.score += it.bonus_points
                 play_sound("item_pickup", volume=0.75)
             elif isinstance(it, X2Item):
-                self.x2_timer = gs.X2_BUFF_DURATION
+                self.x2_timer = gs.X2_BUFF_DURATION + float(passive.get("x2_bonus_sec", 0.0))
                 self.score += it.bonus_points
                 play_sound("item_pickup", volume=0.75)
             elif isinstance(it, SwordItem):
                 self.dino.sword_charges += gs.PLUS_COUNT_SWORD
                 self.score += it.bonus_points
                 play_sound("item_pickup", volume=0.75)
+            elif isinstance(it, MagnetItem):
+                self.magnet_timer = gs.MAGNET_BUFF_DURATION
+                self.dino.magnet_active = True
+                self.score += it.bonus_points
+                play_sound("magnet_pickup", volume=0.75)
+            elif isinstance(it, SlowMoItem):
+                dur = gs.SLOWMO_BUFF_DURATION + float(passive.get("slowmo_bonus_sec", 0.0))
+                if self.dino.is_jumping:
+                    # Tránh giảm tốc đột ngột giữa cú nhảy -> kích hoạt mượt ngay khi tiếp đất
+                    self._slowmo_pending = max(self._slowmo_pending, dur)
+                else:
+                    self.slowmo_timer = dur
+                    self.speed_timer = 0.0
+                self.score += it.bonus_points
+                play_sound("slowmo_start", volume=0.75)
+            elif isinstance(it, DoubleJumpItem):
+                self.double_jump_timer = gs.DOUBLE_JUMP_BUFF_DURATION + float(passive.get("double_jump_bonus_sec", 0.0))
+                self.dino.double_jump_enabled = True
+                self.score += it.bonus_points
+                play_sound("item_pickup", volume=0.75)
+            elif isinstance(it, MysteryChestItem):
+                self.chests_opened += 1
+                self.score += it.bonus_points
+                roll = random.choice(("coins", "swords", "combo"))
+                if roll == "coins":
+                    self.coins_earned += 15 * mult
+                    self.score += 15
+                elif roll == "swords":
+                    self.dino.sword_charges += 2
+                else:
+                    self.dino.has_shield = True
+                    self.shield_timer = max(self.shield_timer, 6.0)
+                    self.magnet_timer = max(self.magnet_timer, 6.0)
+                    self.dino.magnet_active = True
+                play_sound("chest_open", volume=0.8)
             self.items.remove(it)
+
+    def _apply_magnet_pull(self, dt: float) -> None:
+        if self.magnet_timer <= 0.0:
+            return
+        radius = gs.MAGNET_RADIUS + float(self.dino.passive.get("magnet_radius_bonus", 0.0))
+        cx = self.dino.x + self.dino.width * 0.5
+        cy = self.dino.y + self.dino.height * 0.5
+        r2 = radius * radius
+        for it in self.items:
+            if not isinstance(it, Coin):
+                continue
+            dx = cx - (it.x + it.width * 0.5)
+            dy = cy - (it.y + it.height * 0.5)
+            dist2 = dx * dx + dy * dy
+            if 1.0 < dist2 <= r2:
+                dist = dist2 ** 0.5
+                pull = gs.MAGNET_PULL_SPEED * dt
+                it.x += (dx / dist) * pull
+                it.base_y += (dy / dist) * pull
+                it.y = it.base_y
 
     def update(self, action=None, jump_held: bool = False, dt: float = 1.0 / 60.0) -> None:
         dt = max(0.0, min(dt, gs.MAX_DT))
@@ -233,15 +324,37 @@ class LaneGame:
             self.speed_timer = max(0.0, self.speed_timer - dt)
         if self.x2_timer > 0.0:
             self.x2_timer = max(0.0, self.x2_timer - dt)
+        if self.magnet_timer > 0.0:
+            self.magnet_timer = max(0.0, self.magnet_timer - dt)
+            if self.magnet_timer <= 0.0:
+                self.dino.magnet_active = False
+        if self.slowmo_timer > 0.0:
+            self.slowmo_timer = max(0.0, self.slowmo_timer - dt)
+        if self._slowmo_pending > 0.0 and not self.dino.is_jumping:
+            self.slowmo_timer = max(self.slowmo_timer, self._slowmo_pending)
+            self._slowmo_pending = 0.0
+            self.speed_timer = 0.0
+        if self.double_jump_timer > 0.0:
+            self.double_jump_timer = max(0.0, self.double_jump_timer - dt)
+            if self.double_jump_timer <= 0.0:
+                self.dino.double_jump_enabled = False
 
         base_speed = min(
             (gs.OBSTACLE_SPEED_MIN + (self.score // gs.SPEED_INCREASE_INTERVAL) * gs.SPEED_INCREASE_AMOUNT)
-            * self.difficulty_mult,
-            gs.OBSTACLE_SPEED_MAX * self.difficulty_mult,
+            * self.difficulty_mult
+            * self.map_cfg.speed_mult,
+            gs.OBSTACLE_SPEED_MAX * self.difficulty_mult * self.map_cfg.speed_mult,
         )
-        self.game_speed = base_speed * (gs.SPEED_BUFF_MULTIPLIER if self.speed_timer > 0.0 else 1.0)
+        speed_factor = 1.0
+        if self.slowmo_timer > 0.0:
+            speed_factor = gs.SLOWMO_SPEED_MULTIPLIER
+        elif self.speed_timer > 0.0:
+            speed_factor = gs.SPEED_BUFF_MULTIPLIER
+        self.game_speed = base_speed * speed_factor
 
         self.dino.update(jump_held=jump_held, dt=dt)
+        if self.dino.just_double_jumped:
+            self.double_jumps_used += 1
 
         # Thu thập mẫu dữ liệu huấn luyện với nhịp ~15 Hz (nhẹ & chất lượng)
         if self.collect_data and self.player_type == "human":
@@ -277,6 +390,7 @@ class LaneGame:
         for it in self.items:
             it.speed = self.game_speed
             it.update(dt=dt)
+        self._apply_magnet_pull(dt)
         self.items = [it for it in self.items if not it.is_off_screen()]
 
         self.ui.update(self.game_speed, dt=dt)
@@ -296,13 +410,16 @@ class LaneGame:
             (random.randint(-5, 5), random.randint(-4, 4)) if self.shake_timer > 0.0 else (0, 0)
         )
         bg_idx = 2 if self.lane_index == 0 else 4
-        self.ui.draw_environment(self.surface, bg_index=bg_idx, shake_offset=shake)
+        self.ui.draw_environment(self.surface, bg_index=bg_idx, shake_offset=shake, map_id=self.map_id)
 
         for it in self.items:
             it.draw(self.surface)
         for obs in self.obstacles:
             obs.draw(self.surface)
         self.dino.draw(self.surface)
+
+        if self.slowmo_timer > 0.0:
+            self.ui.draw_slowmo_overlay(self.surface)
 
         # Nhãn làn tự co giãn theo độ rộng chữ (không bao giờ bị tràn như ảnh 3)
         badge_col = (40, 145, 225) if self.player_type == "human" else (215, 85, 60)
@@ -323,6 +440,9 @@ class LaneGame:
             speed_timer=self.speed_timer,
             x2_timer=self.x2_timer,
             sword_charges=self.dino.sword_charges,
+            magnet_timer=self.magnet_timer,
+            slowmo_timer=self.slowmo_timer,
+            double_jump_timer=self.double_jump_timer,
             origin_x=14,
             origin_y=48,
         )

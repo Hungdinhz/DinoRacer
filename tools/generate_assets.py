@@ -113,3 +113,5 @@ def generate_app_icons() -> None:
 if __name__ == "__main__":
     generate_skins()
     generate_app_icons()
+    from generate_content_v2 import generate_all_v2
+    generate_all_v2()

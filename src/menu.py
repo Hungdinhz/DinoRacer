@@ -19,6 +19,7 @@ from src.achievements import get_achievements
 from src.assets_loader import get_item_sprite, get_sheet, load_image, play_sound, update_music_volume
 from src.display_manager import get_display_manager, get_virtual_mouse_pos, map_event_pos, present_frame
 from src.i18n import t
+from src.maps import MAP_ORDER, get_map_config
 from src.paths import is_web
 from src.storage import get_profile, get_settings
 from src.utils import (
@@ -65,6 +66,7 @@ class Menu:
         self.selected = 0
         self.selected_ai_type = "hybrid"
         self.ach_page = 0
+        self.shop_page = 0
         self.status_msg = ""
         self.status_timer = 0.0
         self._anim_time = 0.0
@@ -86,9 +88,11 @@ class Menu:
         self.back_btn = pygame.Rect(28, 20, 145, 44)
         self.ach_prev_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 - 170, gs.SCREEN_HEIGHT - 66, 130, 42)
         self.ach_next_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 + 40, gs.SCREEN_HEIGHT - 66, 130, 42)
+        self.shop_prev_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 - 180, 562, 130, 42)
+        self.shop_next_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 + 50, 562, 130, 42)
 
         self._button_rects: list[pygame.Rect] = []
-        self._shop_rects: list[pygame.Rect] = []
+        self._shop_rects: list[tuple[pygame.Rect, int]] = []
         self._option_pills: list[tuple[pygame.Rect, str, str]] = []
 
     def _main_entries(self) -> list[tuple[str, str]]:
@@ -194,9 +198,29 @@ class Menu:
         elif group == "lane_sync":
             s.lane_sync = value
             s.save()
+        elif group == "selected_map":
+            s.selected_map = value
+            s.save()
         elif group == "ai_type":
             self.selected_ai_type = value
         play_sound("menu_click", volume=0.65)
+
+    def _map_options(self, include_cycle: bool = False) -> list[tuple[str, str]]:
+        opts = [(mid, t(get_map_config(mid).name_key)) for mid in MAP_ORDER]
+        if include_cycle:
+            opts.append(("cycle", t("map_cycle")))
+        return opts
+
+    def _draw_map_trait_hint(self, map_val: str, y: int) -> None:
+        if map_val == "cycle":
+            txt_str = t("map_cycle_trait")
+            col = (255, 220, 95)
+        else:
+            cfg = get_map_config(map_val)
+            txt_str = f"{t(cfg.name_key)}: {t(cfg.env_trait_key)}"
+            col = cfg.accent_color
+        surf = self.font_tiny.render(txt_str, True, col)
+        self.screen.blit(surf, surf.get_rect(center=(gs.SCREEN_WIDTH // 2, y)))
 
     def _draw_pill_row(
         self,
@@ -206,23 +230,25 @@ class Menu:
         active_val: str,
         y: int,
         mouse_pos: tuple[int, int],
-        card_x: int = 210,
-        card_w: int = 860,
+        card_x: int = 160,
+        card_w: int = 960,
+        row_h: int = 50,
     ) -> None:
-        """Vẽ hàng nút chọn dạng pill trực quan (độ khó, loại AI, 2 làn giống/khác nhau)."""
-        row_rect = pygame.Rect(card_x, y, card_w, 56)
+        """Vẽ hàng nút chọn dạng pill trực quan (độ khó, loại AI, bản đồ, 2 làn giống/khác nhau)."""
+        row_rect = pygame.Rect(card_x, y, card_w, row_h)
         pygame.draw.rect(self.screen, (28, 36, 62), row_rect, border_radius=12)
         pygame.draw.rect(self.screen, (88, 105, 150), row_rect, 1, border_radius=12)
 
         lbl = self.font_small.render(label, True, (220, 230, 250))
-        self.screen.blit(lbl, (row_rect.x + 20, row_rect.centery - lbl.get_height() // 2))
+        self.screen.blit(lbl, (row_rect.x + 18, row_rect.centery - lbl.get_height() // 2))
 
-        right_area_x = row_rect.x + 255
-        right_area_w = row_rect.right - right_area_x - 16
-        gap = 10
-        pill_w = (right_area_w - gap * (len(options) - 1)) // len(options)
+        label_space = min(230, max(145, lbl.get_width() + 36))
+        right_area_x = row_rect.x + label_space
+        right_area_w = row_rect.right - right_area_x - 14
+        gap = 8
+        pill_w = (right_area_w - gap * (len(options) - 1)) // max(1, len(options))
         for i, (val, text) in enumerate(options):
-            pr = pygame.Rect(right_area_x + i * (pill_w + gap), row_rect.y + 9, pill_w, 38)
+            pr = pygame.Rect(right_area_x + i * (pill_w + gap), row_rect.y + 7, pill_w, row_h - 14)
             self._option_pills.append((pr, group, val))
             is_active = val == active_val
             hov = pr.collidepoint(mouse_pos)
@@ -363,9 +389,9 @@ class Menu:
 
     def _draw_solo(self, mouse_pos: tuple[int, int]) -> None:
         title = self.font_sub.render(t("solo_title"), True, (255, 215, 80))
-        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 82)))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 74)))
 
-        # Thanh chọn độ khó trực tiếp ngay trên màn hình Chơi đơn
+        # Thanh chọn Độ khó & Bản đồ trực tiếp ngay trên màn hình Chơi đơn
         self._option_pills = []
         s = get_settings()
         self._draw_pill_row(
@@ -373,34 +399,48 @@ class Menu:
             "difficulty",
             [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
             s.difficulty,
-            y=124,
+            y=112,
             mouse_pos=mouse_pos,
-            card_x=gs.SCREEN_WIDTH // 2 - 340,
-            card_w=680,
+            card_x=160,
+            card_w=960,
+            row_h=48,
         )
+        self._draw_pill_row(
+            t("select_map_label"),
+            "selected_map",
+            self._map_options(include_cycle=True),
+            s.selected_map,
+            y=168,
+            mouse_pos=mouse_pos,
+            card_x=160,
+            card_w=960,
+            row_h=48,
+        )
+        self._draw_map_trait_hint(s.selected_map, y=232)
 
         entries = self._solo_entries()
         self._button_rects = []
-        btn_w, btn_h = 680, 82
-        start_y = 204
+        btn_w, btn_h = 720, 78
+        start_y = 258
         for idx, (lk, dk, _) in enumerate(entries):
-            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 102, btn_w, btn_h)
+            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 94, btn_w, btn_h)
             self._button_rects.append(rect)
             self._draw_button(idx, rect, t(lk), idx == self.selected, sublabel=t(dk))
 
     def _draw_ai_select(self, mouse_pos: tuple[int, int]) -> None:
-        """Màn hình Thiết lập PVE: chọn Đối thủ AI, Độ khó AI, Độ khó tốc độ & 2 làn giống/khác nhau."""
+        """Màn hình Thiết lập PVE: chọn Đối thủ AI, Độ khó AI, Độ khó tốc độ, 2 làn & Bản đồ."""
         title = self.font_sub.render(t("select_ai_title"), True, (255, 215, 80))
-        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 84)))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 74)))
 
         s = get_settings()
+        active_map = "valley" if s.selected_map == "cycle" else s.selected_map
         self._option_pills = []
         self._draw_pill_row(
             t("ai_opponent_label"),
             "ai_type",
             [("neat", t("ai_neat")), ("supervised", t("ai_supervised")), ("hybrid", t("ai_hybrid"))],
             self.selected_ai_type,
-            y=138,
+            y=112,
             mouse_pos=mouse_pos,
         )
         self._draw_pill_row(
@@ -408,7 +448,7 @@ class Menu:
             "ai_difficulty",
             [("easy", t("diff_easy")), ("medium", t("diff_medium")), ("hard", t("diff_hard"))],
             s.ai_difficulty,
-            y=210,
+            y=170,
             mouse_pos=mouse_pos,
         )
         self._draw_pill_row(
@@ -416,7 +456,7 @@ class Menu:
             "difficulty",
             [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
             s.difficulty,
-            y=282,
+            y=228,
             mouse_pos=mouse_pos,
         )
         self._draw_pill_row(
@@ -424,27 +464,37 @@ class Menu:
             "lane_sync",
             [("same", t("lane_same")), ("different", t("lane_diff"))],
             s.lane_sync,
-            y=354,
+            y=286,
             mouse_pos=mouse_pos,
         )
+        self._draw_pill_row(
+            t("select_map_label"),
+            "selected_map",
+            self._map_options(include_cycle=False),
+            active_map,
+            y=344,
+            mouse_pos=mouse_pos,
+        )
+        self._draw_map_trait_hint(active_map, y=412)
 
-        start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 456, 440, 64)
+        start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 444, 440, 62)
         self._button_rects = [start_rect]
         self._draw_button(0, start_rect, t("start_match"), True, accent=(90, 235, 140))
 
     def _draw_pvp_setup(self, mouse_pos: tuple[int, int]) -> None:
-        """Màn hình Thiết lập PVP 2 người: chọn Độ khó tốc độ & Chướng ngại vật 2 làn giống/khác nhau."""
+        """Màn hình Thiết lập PVP 2 người: chọn Độ khó tốc độ, 2 làn giống/khác nhau & Bản đồ."""
         title = self.font_sub.render(t("pvp_setup_title"), True, (255, 215, 80))
-        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 92)))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 82)))
 
         s = get_settings()
+        active_map = "valley" if s.selected_map == "cycle" else s.selected_map
         self._option_pills = []
         self._draw_pill_row(
             t("set_difficulty"),
             "difficulty",
             [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
             s.difficulty,
-            y=170,
+            y=142,
             mouse_pos=mouse_pos,
         )
         self._draw_pill_row(
@@ -452,14 +502,23 @@ class Menu:
             "lane_sync",
             [("same", t("lane_same")), ("different", t("lane_diff"))],
             s.lane_sync,
-            y=252,
+            y=208,
             mouse_pos=mouse_pos,
         )
+        self._draw_pill_row(
+            t("select_map_label"),
+            "selected_map",
+            self._map_options(include_cycle=False),
+            active_map,
+            y=274,
+            mouse_pos=mouse_pos,
+        )
+        self._draw_map_trait_hint(active_map, y=344)
 
         ctrl = self.font_small.render(t("info_pvp"), True, (150, 220, 255))
-        self.screen.blit(ctrl, ctrl.get_rect(center=(gs.SCREEN_WIDTH // 2, 360)))
+        self.screen.blit(ctrl, ctrl.get_rect(center=(gs.SCREEN_WIDTH // 2, 382)))
 
-        start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 424, 440, 64)
+        start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 428, 440, 64)
         self._button_rects = [start_rect]
         self._draw_button(0, start_rect, t("start_match"), True, accent=(90, 235, 140))
 
@@ -477,45 +536,84 @@ class Menu:
 
     def _draw_shop(self, mouse_pos: tuple[int, int]) -> None:
         title = self.font_sub.render(t("shop_title"), True, (255, 215, 80))
-        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 86)))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 78)))
 
         profile = get_profile()
         cur_skin = get_settings().skin_dino
         unlocked = profile.unlocked_skins()
 
-        card_w, card_h = 300, 360
-        gap = 40
-        total_w = len(gs.SKIN_CATALOG) * card_w + (len(gs.SKIN_CATALOG) - 1) * gap
+        per_page = 4
+        total_pages = max(1, (len(gs.SKIN_CATALOG) + per_page - 1) // per_page)
+        self.shop_page = max(0, min(self.shop_page, total_pages - 1))
+        start_idx = self.shop_page * per_page
+        page_skins = gs.SKIN_CATALOG[start_idx : start_idx + per_page]
+
+        card_w, card_h = 276, 405
+        gap = 22
+        total_w = len(page_skins) * card_w + (len(page_skins) - 1) * gap
         start_x = gs.SCREEN_WIDTH // 2 - total_w // 2
-        y = 152
+        y = 132
 
         self._shop_rects = []
-        for idx, skin in enumerate(gs.SKIN_CATALOG):
-            cx = start_x + idx * (card_w + gap)
+        for local_i, skin in enumerate(page_skins):
+            global_idx = start_idx + local_i
+            cx = start_x + local_i * (card_w + gap)
             card = pygame.Rect(cx, y, card_w, card_h)
             is_equipped = skin["id"] == cur_skin
             is_unlocked = skin["id"] in unlocked
-            hov = card.collidepoint(mouse_pos) or idx == self.selected
+            hov = card.collidepoint(mouse_pos) or global_idx == self.selected
 
-            pygame.draw.rect(self.screen, (30, 38, 64), card, border_radius=18)
+            pygame.draw.rect(self.screen, (28, 36, 62), card, border_radius=16)
             border = skin["accent"] if (is_equipped or hov) else (105, 120, 160)
-            pygame.draw.rect(self.screen, border, card, 4 if is_equipped else 2, border_radius=18)
+            pygame.draw.rect(self.screen, border, card, 4 if is_equipped else 2, border_radius=16)
+
+            # Huy hiệu độ hiếm (Rarity badge)
+            rarity = skin.get("rarity", "common")
+            r_col = gs.RARITY_COLORS.get(rarity, (160, 180, 210))
+            r_lbl = self.font_tiny.render(t(f"rarity_{rarity}"), True, (18, 22, 34))
+            badge_r = pygame.Rect(card.centerx - 58, card.y + 14, 116, 24)
+            pygame.draw.rect(self.screen, r_col, badge_r, border_radius=8)
+            self.screen.blit(r_lbl, r_lbl.get_rect(center=badge_r.center))
 
             # Xem trước sprite động của skin
-            frames = get_sheet(f"{skin['id']}/move.png", 6, 124, 124)
+            frames = get_sheet(f"{skin['id']}/move.png", 6, 112, 112)
             if frames:
                 f_idx = int(self._anim_time * 8) % len(frames)
-                self.screen.blit(frames[f_idx], frames[f_idx].get_rect(center=(card.centerx, card.y + 125)))
+                self.screen.blit(frames[f_idx], frames[f_idx].get_rect(center=(card.centerx, card.y + 114)))
 
-            name_surf = self.font_btn.render(t(skin["name_key"]), True, (255, 255, 255))
-            self.screen.blit(name_surf, name_surf.get_rect(center=(card.centerx, card.y + 225)))
+            # Tên nhân vật
+            name_surf = self.font_small.render(t(skin["name_key"]), True, (255, 255, 255))
+            self.screen.blit(name_surf, name_surf.get_rect(center=(card.centerx, card.y + 194)))
 
+            # Chỉ số thụ động nhẹ (tự ngắt 2 dòng gọn gàng nếu dài)
+            perk_txt = t(skin.get("perk_key", "perk_dino"))
+            perk_words = perk_txt.split(" ")
+            line1, line2 = "", ""
+            for w in perk_words:
+                cand = (line1 + " " + w).strip()
+                if self.font_tiny.size(cand)[0] <= card_w - 28:
+                    line1 = cand
+                else:
+                    line2 = (line2 + " " + w).strip()
+            p1 = self.font_tiny.render(line1, True, (145, 232, 200))
+            self.screen.blit(p1, p1.get_rect(center=(card.centerx, card.y + 226)))
+            if line2:
+                p2 = self.font_tiny.render(line2, True, (145, 232, 200))
+                self.screen.blit(p2, p2.get_rect(center=(card.centerx, card.y + 248)))
+
+            # Chấm màu hiệu ứng Trail
+            trail_cols = skin.get("trail_colors", [skin["accent"]])[:3]
+            dot_start_x = card.centerx - (len(trail_cols) - 1) * 12
+            for ti, tc in enumerate(trail_cols):
+                pygame.draw.circle(self.screen, tc, (dot_start_x + ti * 24, card.y + 276), 5)
+
+            # Giá xu
             price_str = t("free") if skin["cost"] == 0 else f"{skin['cost']} {t('coins_label')}"
             p_surf = self.font_small.render(price_str, True, (255, 220, 95))
-            self.screen.blit(p_surf, p_surf.get_rect(center=(card.centerx, card.y + 260)))
+            self.screen.blit(p_surf, p_surf.get_rect(center=(card.centerx, card.y + 308)))
 
-            btn = pygame.Rect(card.x + 35, card.bottom - 68, card_w - 70, 46)
-            self._shop_rects.append(btn)
+            btn = pygame.Rect(card.x + 26, card.bottom - 62, card_w - 52, 44)
+            self._shop_rects.append((btn, global_idx))
             if is_equipped:
                 b_col, b_lbl = (55, 165, 100), t("equipped")
             elif is_unlocked:
@@ -526,6 +624,17 @@ class Menu:
             pygame.draw.rect(self.screen, (255, 255, 255), btn, 2 if btn.collidepoint(mouse_pos) else 1, border_radius=10)
             bt = self.font_small.render(b_lbl, True, (255, 255, 255))
             self.screen.blit(bt, bt.get_rect(center=btn.center))
+
+        # Thanh chuyển trang Cửa hàng (2 trang cho 8 skin)
+        if total_pages > 1:
+            for btn, lbl in [(self.shop_prev_btn, "<"), (self.shop_next_btn, ">")]:
+                hov = btn.collidepoint(mouse_pos)
+                pygame.draw.rect(self.screen, (65, 80, 125) if hov else (36, 44, 72), btn, border_radius=10)
+                pygame.draw.rect(self.screen, (255, 215, 70) if hov else (160, 175, 210), btn, 2, border_radius=10)
+                tx = self.font_btn.render(lbl, True, (255, 255, 255))
+                self.screen.blit(tx, tx.get_rect(center=btn.center))
+            pg = self.font_small.render(f"{self.shop_page + 1} / {total_pages}", True, (240, 240, 255))
+            self.screen.blit(pg, pg.get_rect(center=(gs.SCREEN_WIDTH // 2, self.shop_prev_btn.centery)))
 
     def _draw_achievements(self, mouse_pos: tuple[int, int]) -> None:
         ach_mgr = get_achievements()
@@ -628,17 +737,17 @@ class Menu:
 
     def _draw_info(self) -> None:
         title = self.font_sub.render(t("info_title"), True, (255, 215, 80))
-        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 86)))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 78)))
 
-        card = pygame.Rect(gs.SCREEN_WIDTH // 2 - 440, 134, 880, 468)
+        card = pygame.Rect(gs.SCREEN_WIDTH // 2 - 540, 120, 1080, 492)
         pygame.draw.rect(self.screen, (26, 32, 54), card, border_radius=18)
         pygame.draw.rect(self.screen, (255, 205, 80), card, 2, border_radius=18)
 
-        ctrl1 = self.font_small.render(t("info_controls"), True, (130, 235, 175))
-        ctrl2 = self.font_small.render(t("info_pvp"), True, (130, 210, 255))
-        self.screen.blit(ctrl1, (card.x + 32, card.y + 24))
-        self.screen.blit(ctrl2, (card.x + 32, card.y + 56))
-        pygame.draw.line(self.screen, (80, 95, 135), (card.x + 28, card.y + 96), (card.right - 28, card.y + 96), 2)
+        ctrl1 = self.font_tiny.render(t("info_controls"), True, (130, 235, 175))
+        ctrl2 = self.font_tiny.render(t("info_pvp"), True, (130, 210, 255))
+        self.screen.blit(ctrl1, (card.x + 28, card.y + 18))
+        self.screen.blit(ctrl2, (card.x + 28, card.y + 44))
+        pygame.draw.line(self.screen, (80, 95, 135), (card.x + 24, card.y + 76), (card.right - 24, card.y + 76), 2)
 
         items_info = [
             ("coin", t("item_coin_desc")),
@@ -646,16 +755,39 @@ class Menu:
             ("speed", t("item_speed_desc")),
             ("x2", t("item_x2_desc")),
             ("sword", t("item_sword_desc")),
+            ("magnet", t("item_magnet_desc")),
+            ("slowmo", t("item_slowmo_desc")),
+            ("double_jump", t("item_double_jump_desc")),
+            ("chest", t("item_chest_desc")),
         ]
-        y = card.y + 118
-        for key, desc in items_info:
+        # Bố cục 2 cột gọn gàng hiển thị đủ 9 vật phẩm sắc nét trên 1280x720
+        col_w = (card.width - 64) // 2
+        for idx, (key, desc) in enumerate(items_info):
+            col = idx // 5
+            row = idx % 5
+            ix = card.x + 26 + col * (col_w + 16)
+            iy = card.y + 92 + row * 76
+            box = pygame.Rect(ix, iy, col_w, 66)
+            pygame.draw.rect(self.screen, (34, 42, 72), box, border_radius=10)
             icon = get_item_sprite(key)
             if icon is not None:
-                sm = pygame.transform.smoothscale(icon, (44, 44))
-                self.screen.blit(sm, (card.x + 36, y))
-            ds = self.font_small.render(desc, True, (238, 242, 255))
-            self.screen.blit(ds, (card.x + 98, y + 10))
-            y += 66
+                sm = pygame.transform.smoothscale(icon, (40, 40))
+                self.screen.blit(sm, (ix + 12, iy + 13))
+            # Tự động ngắt tối đa 2 dòng cho mô tả
+            words = desc.split(" ")
+            l1, l2 = "", ""
+            max_tw = col_w - 72
+            for w in words:
+                cand = (l1 + " " + w).strip()
+                if self.font_tiny.size(cand)[0] <= max_tw:
+                    l1 = cand
+                else:
+                    l2 = (l2 + " " + w).strip()
+            s1 = self.font_tiny.render(l1, True, (238, 242, 255))
+            self.screen.blit(s1, (ix + 62, iy + (22 if not l2 else 12)))
+            if l2:
+                s2 = self.font_tiny.render(l2, True, (205, 218, 240))
+                self.screen.blit(s2, (ix + 62, iy + 36))
 
     # ==================== XỬ LÝ TƯƠNG TÁC & VÒNG LẶP ASYNC ====================
 
@@ -745,9 +877,9 @@ class Menu:
             # Cập nhật hover chỉ 1 lần khi di chuyển sang nút khác
             prev_sel = self.selected
             if self.state == self.STATE_SHOP:
-                for i, r in enumerate(self._shop_rects):
+                for r, global_idx in self._shop_rects:
                     if r.collidepoint(mouse_pos):
-                        self.selected = i
+                        self.selected = global_idx
                         break
             else:
                 for i, r in enumerate(self._button_rects):
@@ -783,9 +915,11 @@ class Menu:
                     elif self.state == self.STATE_SHOP:
                         if event.key in (pygame.K_LEFT, pygame.K_a):
                             self.selected = (self.selected - 1) % len(gs.SKIN_CATALOG)
+                            self.shop_page = self.selected // 4
                             play_sound("menu_hover", volume=0.45)
                         elif event.key in (pygame.K_RIGHT, pygame.K_d):
                             self.selected = (self.selected + 1) % len(gs.SKIN_CATALOG)
+                            self.shop_page = self.selected // 4
                             play_sound("menu_hover", volume=0.45)
                         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
                             self._activate_shop_skin(self.selected)
@@ -868,11 +1002,21 @@ class Menu:
                             play_sound("menu_click", volume=0.6)
                         continue
                     if self.state == self.STATE_SHOP:
-                        for i, r in enumerate(self._shop_rects):
-                            if r.collidepoint(click_pos):
-                                self.selected = i
-                                self._activate_shop_skin(i)
-                                break
+                        total_pages = max(1, (len(gs.SKIN_CATALOG) + 3) // 4)
+                        if self.shop_prev_btn.collidepoint(click_pos):
+                            self.shop_page = (self.shop_page - 1) % total_pages
+                            self.selected = self.shop_page * 4
+                            play_sound("menu_click", volume=0.6)
+                        elif self.shop_next_btn.collidepoint(click_pos):
+                            self.shop_page = (self.shop_page + 1) % total_pages
+                            self.selected = self.shop_page * 4
+                            play_sound("menu_click", volume=0.6)
+                        else:
+                            for r, global_idx in self._shop_rects:
+                                if r.collidepoint(click_pos):
+                                    self.selected = global_idx
+                                    self._activate_shop_skin(global_idx)
+                                    break
                         continue
                     for i, r in enumerate(self._button_rects):
                         if r.collidepoint(click_pos):

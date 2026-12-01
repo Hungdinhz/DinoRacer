@@ -173,6 +173,52 @@ ACHIEVEMENTS: dict[str, dict[str, Any]] = {
         "color": (255, 70, 120),
         "requirement": {"type": "streak", "value": 10},
     },
+    # Expansion v2 achievements (Maps, Items, Skins)
+    "world_traveler": {
+        "name_en": "World Explorer",
+        "name_vi": "Nhà Thám Hiểm 5 Vùng Đất",
+        "desc_en": "Play across all 5 themed maps",
+        "desc_vi": "Trải nghiệm đủ cả 5 bản đồ chủ đề",
+        "badge": "M5",
+        "color": (105, 225, 255),
+        "requirement": {"type": "maps_count", "value": 5},
+    },
+    "treasure_hunter": {
+        "name_en": "Treasure Hunter",
+        "name_vi": "Thợ Săn Kho Báu",
+        "desc_en": "Open 5 Mystery Chests",
+        "desc_vi": "Mở tổng cộng 5 Rương Bí Ẩn",
+        "badge": "CH5",
+        "color": (255, 215, 70),
+        "requirement": {"type": "chests", "value": 5},
+    },
+    "skin_collector": {
+        "name_en": "Style Collector",
+        "name_vi": "Nhà Sưu Tầm Nhân Vật",
+        "desc_en": "Unlock 4 different character skins",
+        "desc_vi": "Sở hữu ít nhất 4 Skin nhân vật",
+        "badge": "SK4",
+        "color": (195, 115, 255),
+        "requirement": {"type": "skins", "value": 4},
+    },
+    "neon_runner": {
+        "name_en": "Neon Runner 2099",
+        "name_vi": "Chiến Binh Neon 2099",
+        "desc_en": "Score 300 points in Cyber Neon City",
+        "desc_vi": "Đạt 300 điểm tại Thành Phố Neon 2099",
+        "badge": "CYB",
+        "color": (90, 245, 255),
+        "requirement": {"type": "cyber_score", "value": 300},
+    },
+    "air_acrobat": {
+        "name_en": "Sky Acrobat",
+        "name_vi": "Vũ Công Không Trung",
+        "desc_en": "Perform 10 mid-air Double Jumps",
+        "desc_vi": "Thực hiện 10 pha Nhảy Kép trên không",
+        "badge": "2J",
+        "color": (125, 245, 200),
+        "requirement": {"type": "double_jumps", "value": 10},
+    },
 }
 
 
@@ -299,6 +345,11 @@ def check_achievements(
     data: int = 0,
     time_attack: int = 0,
     streak: int = 0,
+    maps_count: int = 0,
+    chests: int = 0,
+    skins: int = 0,
+    cyber_score: int = 0,
+    double_jumps: int = 0,
 ) -> list[dict[str, Any]]:
     stats = {
         "score": score,
@@ -307,5 +358,10 @@ def check_achievements(
         "data": data,
         "time_attack": time_attack,
         "streak": streak,
+        "maps_count": maps_count,
+        "chests": chests,
+        "skins": skins,
+        "cyber_score": cyber_score,
+        "double_jumps": double_jumps,
     }
     return get_achievements().check_and_unlock(stats)

@@ -140,6 +140,37 @@ def generate_pause_sound() -> list[float]:
     return generate_sweep(0.10, 460, 300, volume=0.32)
 
 
+def generate_magnet_sound() -> list[float]:
+    out = []
+    out.extend(generate_sweep(0.10, 360, 740, volume=0.38, wave_type="sine"))
+    out.extend(generate_sweep(0.12, 520, 960, volume=0.35, wave_type="sine"))
+    return out
+
+
+def generate_slowmo_sound() -> list[float]:
+    return generate_sweep(0.28, 720, 180, volume=0.42, wave_type="sine")
+
+
+def generate_double_jump_sound() -> list[float]:
+    out = []
+    out.extend(generate_sweep(0.08, 420, 880, volume=0.38, wave_type="sine"))
+    out.extend(generate_sweep(0.09, 640, 1120, volume=0.34, wave_type="sine"))
+    return out
+
+
+def generate_chest_open_sound() -> list[float]:
+    notes = [523.25, 659.25, 783.99, 1046.5, 1318.5]
+    out = []
+    note_n = int(SAMPLE_RATE * 0.08)
+    for freq in notes:
+        for i in range(note_n):
+            t = i / SAMPLE_RATE
+            env = max(0.0, 1.0 - (i / note_n) * 0.85)
+            val = 0.7 * math.sin(2.0 * math.pi * freq * t) + 0.3 * math.sin(4.0 * math.pi * freq * t)
+            out.append(val * 0.44 * env)
+    return out
+
+
 def main() -> None:
     sounds_dir = Path(__file__).resolve().parent / "assets" / "sounds"
     sounds_dir.mkdir(parents=True, exist_ok=True)
@@ -157,6 +188,10 @@ def main() -> None:
         "menu_hover.wav": generate_menu_hover_sound,
         "menu_click.wav": generate_menu_click_sound,
         "pause.wav": generate_pause_sound,
+        "magnet_pickup.wav": generate_magnet_sound,
+        "slowmo_start.wav": generate_slowmo_sound,
+        "double_jump.wav": generate_double_jump_sound,
+        "chest_open.wav": generate_chest_open_sound,
     }
     for fname, fn in sfx_map.items():
         path = sounds_dir / fname

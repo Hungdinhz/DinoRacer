@@ -142,19 +142,30 @@ def preload_item_sprites() -> None:
         ITSPEED_WIDTH, ITSPEED_HEIGHT,
         X2COIN_WIDTH, X2COIN_HEIGHT,
         SWORD_ITEM_WIDTH, SWORD_ITEM_HEIGHT,
+        MAGNET_ITEM_WIDTH, MAGNET_ITEM_HEIGHT,
+        SLOWMO_ITEM_WIDTH, SLOWMO_ITEM_HEIGHT,
+        DOUBLE_JUMP_ITEM_WIDTH, DOUBLE_JUMP_ITEM_HEIGHT,
+        CHEST_ITEM_WIDTH, CHEST_ITEM_HEIGHT,
         COIN_WIDTH, COIN_HEIGHT,
     )
     paths_sizes = [
-        ("coin", "items/Coin.png", (COIN_WIDTH, COIN_HEIGHT)),
         ("shield", "items/Shield.png", (ITEM_WIDTH, ITEM_HEIGHT)),
         ("speed", "items/Speed.png", (ITSPEED_WIDTH, ITSPEED_HEIGHT)),
         ("x2", "items/x2coin.png", (X2COIN_WIDTH, X2COIN_HEIGHT)),
         ("sword", "items/Sword.png", (SWORD_ITEM_WIDTH, SWORD_ITEM_HEIGHT)),
-        ("chest", "items/Chest.png", (48, 48)),
+        ("magnet", "items/Magnet.png", (MAGNET_ITEM_WIDTH, MAGNET_ITEM_HEIGHT)),
+        ("slowmo", "items/SlowMo.png", (SLOWMO_ITEM_WIDTH, SLOWMO_ITEM_HEIGHT)),
+        ("double_jump", "items/DoubleJump.png", (DOUBLE_JUMP_ITEM_WIDTH, DOUBLE_JUMP_ITEM_HEIGHT)),
         ("key", "items/Key.png", (36, 36)),
     ]
     for key, path, size in paths_sizes:
         _item_sprites[key] = load_image(path, size)
+
+    # Coin.png & Chest.png là sprite sheet 4 frame -> cắt frame đầu cho icon đơn sắc nét
+    coin_frames = get_sheet("items/Coin.png", 4, COIN_WIDTH, COIN_HEIGHT)
+    _item_sprites["coin"] = coin_frames[0] if coin_frames else load_image("items/Coin.png", (COIN_WIDTH, COIN_HEIGHT))
+    chest_frames = get_sheet("items/Chest.png", 4, CHEST_ITEM_WIDTH, CHEST_ITEM_HEIGHT)
+    _item_sprites["chest"] = chest_frames[0] if chest_frames else load_image("items/Chest.png", (CHEST_ITEM_WIDTH, CHEST_ITEM_HEIGHT))
 
 
 def get_item_sprite(item_type: str) -> pygame.Surface | None:

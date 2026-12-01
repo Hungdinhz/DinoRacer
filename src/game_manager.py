@@ -18,8 +18,21 @@ from src.assets_loader import play_sound
 from src.dino import Dino
 from src.display_manager import get_display_manager, get_virtual_mouse_pos, map_event_pos, present_frame
 from src.i18n import t
-from src.items import Coin, Shield, SpeedItem, SwordItem, X2Item
+from src.items import (
+    Coin,
+    DoubleJumpItem,
+    MagnetItem,
+    MysteryChestItem,
+    Shield,
+    SlowMoItem,
+    SpeedItem,
+    SwordItem,
+    X2Item,
+    choose_weighted_powerup,
+    create_powerup_by_kind,
+)
 from src.lane_game import LANE_HEIGHT, LaneGame
+from src.maps import get_map_config, get_next_cycle_map
 from src.obstacle import (
     Bird,
     Cactus,
@@ -69,10 +82,10 @@ class Particle:
 
 
 class DustParticle:
-    """Hạt bụi chân khi chạy / hạ cánh."""
-    __slots__ = ("x", "y", "vx", "vy", "life", "max_life", "radius")
+    """Hạt bụi chân / vệt chạy (tô màu theo skin trail hoặc bụi mặt đất của map)."""
+    __slots__ = ("x", "y", "vx", "vy", "life", "max_life", "radius", "color")
 
-    def __init__(self, x: float, y: float) -> None:
+    def __init__(self, x: float, y: float, color: tuple[int, int, int] = (215, 200, 175)) -> None:
         self.x = float(x)
         self.y = float(y)
         self.vx = random.uniform(-110.0, -30.0)
@@ -80,6 +93,7 @@ class DustParticle:
         self.max_life = random.uniform(0.18, 0.34)
         self.life = self.max_life
         self.radius = random.uniform(3.0, 6.0)
+        self.color = color
 
     def update(self, dt: float) -> bool:
         self.x += self.vx * dt
@@ -90,7 +104,32 @@ class DustParticle:
     def draw(self, screen: pygame.Surface) -> None:
         ratio = max(0.0, self.life / self.max_life)
         r = max(1, int(self.radius * ratio))
-        pygame.draw.circle(screen, (215, 200, 175), (int(self.x), int(self.y)), r)
+        pygame.draw.circle(screen, self.color, (int(self.x), int(self.y)), r)
+
+
+class FloatingText:
+    """Chữ nổi thông báo phần thưởng (mở Rương, Nhảy Kép, Làm Chậm...)."""
+    __slots__ = ("x", "y", "text", "color", "life", "max_life")
+
+    def __init__(self, x: float, y: float, text: str, color: tuple[int, int, int] = (255, 230, 90)) -> None:
+        self.x = float(x)
+        self.y = float(y)
+        self.text = text
+        self.color = color
+        self.max_life = 1.25
+        self.life = self.max_life
+
+    def update(self, dt: float) -> bool:
+        self.y -= 52.0 * dt
+        self.life -= dt
+        return self.life > 0.0
+
+    def draw(self, screen: pygame.Surface) -> None:
+        font = get_cached_font("vn", 20, bold=True)
+        sh = font.render(self.text, True, (15, 16, 28))
+        surf = font.render(self.text, True, self.color)
+        screen.blit(sh, (int(self.x) + 2, int(self.y) + 2))
+        screen.blit(surf, (int(self.x), int(self.y)))
 
 
 class GameManager:
@@ -102,11 +141,13 @@ class GameManager:
         is_ai_mode: bool = False,
         mode: str = "classic",
         time_limit: Optional[float] = None,
+        map_id: Optional[str] = None,
     ) -> None:
         self.screen = screen
         self.is_ai_mode = is_ai_mode
         self.mode = mode  # 'classic' | 'endless' | 'time_attack'
         self.time_limit = time_limit
+        self._explicit_map_id = map_id
         self.clock = pygame.time.Clock()
         self.dm = get_display_manager()
         self.ui = UILayer(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT, gs.GROUND_Y)
@@ -118,26 +159,39 @@ class GameManager:
         settings = get_settings()
         profile = get_profile()
 
+        # Xác định Map hiện tại & chế độ Auto-Cycle (trong Endless)
+        raw_map = self._explicit_map_id if self._explicit_map_id is not None else getattr(settings, "selected_map", "valley")
+        self.biome_cycle_enabled: bool = (raw_map == "cycle")
+        self.map_id: str = "valley" if self.biome_cycle_enabled else get_map_config(raw_map).id
+        self.map_cfg = get_map_config(self.map_id)
+        self._next_biome_score: int = gs.ENDLESS_BIOME_CYCLE_STEP
+        self.maps_visited: set[str] = {self.map_id}
+
         self.difficulty_mult = settings.get_difficulty_multiplier()
         skin = "ai_dino" if self.is_ai_mode else settings.skin_dino
         self.dino = Dino(x=gs.DINO_X, folder=skin, ground_y=gs.GROUND_Y, silent=self.is_ai_mode)
+        self.dino.apply_map_physics(self.map_cfg)
+        self.dino.sword_charges += int(self.dino.passive.get("start_swords", 0))
 
         self.obstacles: list = []
         self.items: list = []
         self.particles: list[Particle] = []
         self.dust_particles: list[DustParticle] = []
+        self.floating_texts: list[FloatingText] = []
 
         self.score: int = gs.INITIAL_SCORE
         self.highscore: int = profile.get_highscore(self.mode)
         self.is_new_record: bool = False
         self.obstacles_dodged: int = 0
         self.coins_earned: int = 0
+        self.chests_opened: int = 0
+        self.double_jumps_used: int = 0
         self.combo_count: int = 0
         self.combo_multiplier: int = 1
         self.max_combo: int = 1
         self._last_milestone: int = 0
 
-        self.game_speed: float = gs.OBSTACLE_SPEED_MIN * self.difficulty_mult
+        self.game_speed: float = gs.OBSTACLE_SPEED_MIN * self.difficulty_mult * self.map_cfg.speed_mult
         self.game_over: bool = False
         self.game_won: bool = False
         self.ended_by_timeout: bool = False
@@ -169,6 +223,10 @@ class GameManager:
         self.shield_timer: float = 0.0
         self.speed_timer: float = 0.0
         self.x2_timer: float = 0.0
+        self.magnet_timer: float = 0.0
+        self.slowmo_timer: float = 0.0
+        self._slowmo_pending: float = 0.0
+        self.double_jump_timer: float = 0.0
         self.shake_timer: float = 0.0
         self.flash_timer: float = 0.0
         self._dust_accum: float = 0.0
@@ -188,16 +246,25 @@ class GameManager:
             return
 
         spawn_x = float(gs.SCREEN_WIDTH + 50)
-        obs = create_obstacle(spawn_x, self.game_speed, ground_y=gs.GROUND_Y, silent=self.is_ai_mode)
+        obs = create_obstacle(
+            spawn_x,
+            self.game_speed,
+            ground_y=gs.GROUND_Y,
+            silent=self.is_ai_mode,
+            map_id=self.map_id,
+        )
 
         # Kiểm tra 2 chiều: nếu vị trí sinh bị trùng/gần chuỗi xu hay vật phẩm thì dời ra sau chuỗi đó
         if obstacle_conflicts_with_items(obs.x, obs.y, obs.width, obs.height, self.items):
-            # Chờ chuỗi xu/vật phẩm trôi qua khỏi mép spawn rồi mới sinh vật cản -> 0% bị dính nhau
             return
 
         self.obstacles.append(obs)
         self.last_obstacle_x = obs.x
-        min_gap, max_gap = compute_safe_obstacle_gap(self.game_speed, prev_was_bird=isinstance(obs, Bird))
+        is_aerial = getattr(obs, "role", "ground") == "aerial" or isinstance(obs, Bird)
+        min_gap, max_gap = compute_safe_obstacle_gap(self.game_speed, prev_was_bird=is_aerial)
+        if getattr(obs, "speed_mult", 1.0) > 1.0:
+            min_gap += 45.0
+            max_gap += 45.0
         self.next_spawn_distance = random.uniform(min_gap, max_gap)
 
     def _spawn_item(self) -> None:
@@ -226,11 +293,11 @@ class GameManager:
                 self.last_coin_x = spawn_x + count * gs.COIN_CHAIN_SPACING
                 self.next_coin_distance = random.uniform(gs.COIN_SPAWN_MIN_DIST, gs.COIN_SPAWN_MAX_DIST)
 
-        # 2. Sinh Power-up hiếm hơn nhiều (cooldown tối thiểu 7s + không đè cây/chim/xu)
+        # 2. Sinh Power-up hiếm theo bảng xác suất trọng số (cooldown tối thiểu 7s + không đè cây/chim/xu)
         if self.powerup_cooldown <= 0.0 and self.last_powerup_x <= gs.SCREEN_WIDTH - self.next_powerup_distance:
             spawn_x = float(gs.SCREEN_WIDTH + 90)
-            cls = random.choice([Shield, SpeedItem, X2Item, SwordItem])
-            candidate = cls(spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
+            kind = choose_weighted_powerup()
+            candidate = create_powerup_by_kind(kind, spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
             obs_conflict = item_rect_conflicts_with_obstacles(candidate.get_rect(), self.obstacles, pad_x=75, pad_y=36)
             item_conflict = any(candidate.get_rect().inflate(80, 40).colliderect(it.get_rect()) for it in self.items)
             if not obs_conflict and not item_conflict:
@@ -285,38 +352,124 @@ class GameManager:
             self.ui.trigger_milestone(milestone)
             play_sound("score", volume=0.65)
 
+        # Tự động chuyển Map mỗi 300 điểm khi chọn chế độ Auto-Cycle (hoặc Endless Cycle)
+        if self.biome_cycle_enabled and self.score >= self._next_biome_score:
+            self._next_biome_score += gs.ENDLESS_BIOME_CYCLE_STEP
+            self.map_id = get_next_cycle_map(self.map_id)
+            self.map_cfg = get_map_config(self.map_id)
+            self.maps_visited.add(self.map_id)
+            self.dino.apply_map_physics(self.map_cfg)
+            self.ui.trigger_biome_banner(t(self.map_cfg.name_key), self.map_cfg.accent_color)
+
+    def _apply_magnet_pull(self, dt: float) -> None:
+        if self.magnet_timer <= 0.0:
+            return
+        radius = gs.MAGNET_RADIUS + float(self.dino.passive.get("magnet_radius_bonus", 0.0))
+        cx = self.dino.x + self.dino.width * 0.5
+        cy = self.dino.y + self.dino.height * 0.5
+        r2 = radius * radius
+        for it in self.items:
+            if not isinstance(it, Coin):
+                continue
+            dx = cx - (it.x + it.width * 0.5)
+            dy = cy - (it.y + it.height * 0.5)
+            dist2 = dx * dx + dy * dy
+            if 1.0 < dist2 <= r2:
+                dist = dist2 ** 0.5
+                pull = gs.MAGNET_PULL_SPEED * dt
+                it.x += (dx / dist) * pull
+                it.base_y += (dy / dist) * pull
+                it.y = it.base_y
+
     def check_items(self) -> None:
         dino_rect = self.dino.get_rect()
+        passive = self.dino.passive
         for it in list(self.items):
             if not dino_rect.colliderect(it.get_rect()):
                 continue
             mult = 2 if self.x2_timer > 0.0 else 1
+            ix = it.x + it.width * 0.5
+            iy = it.y + it.height * 0.5
             if isinstance(it, Coin):
+                bonus_coin = 1 if (
+                    passive.get("bonus_coin_chance", 0.0) > 0.0
+                    and random.random() < float(passive["bonus_coin_chance"])
+                ) else 0
                 self._add_score(it.bonus_points * mult)
-                self.coins_earned += 1 * mult
-                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(255, 215, 0), (255, 245, 140)], count=8, speed_scale=0.6)
+                self.coins_earned += (1 + bonus_coin) * mult
+                self._spawn_burst(ix, iy, [(255, 215, 0), (255, 245, 140)], count=8, speed_scale=0.6)
                 play_sound("coin", volume=0.7)
             elif isinstance(it, Shield):
                 self.dino.has_shield = True
-                self.shield_timer = gs.SHIELD_BUFF_DURATION
+                self.shield_timer = gs.SHIELD_BUFF_DURATION + float(passive.get("shield_bonus_sec", 0.0))
                 self._add_score(it.bonus_points)
-                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(70, 210, 255), (200, 245, 255)], count=12, speed_scale=0.7)
+                self._spawn_burst(ix, iy, [(70, 210, 255), (200, 245, 255)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
             elif isinstance(it, SpeedItem):
-                self.speed_timer = gs.SPEED_BUFF_DURATION
+                self.speed_timer = gs.SPEED_BUFF_DURATION + float(passive.get("speed_bonus_sec", 0.0))
+                self.slowmo_timer = 0.0
                 self._add_score(it.bonus_points)
-                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(255, 120, 40), (255, 220, 80)], count=12, speed_scale=0.7)
+                self._spawn_burst(ix, iy, [(255, 120, 40), (255, 220, 80)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
             elif isinstance(it, X2Item):
-                self.x2_timer = gs.X2_BUFF_DURATION
+                self.x2_timer = gs.X2_BUFF_DURATION + float(passive.get("x2_bonus_sec", 0.0))
                 self._add_score(it.bonus_points)
-                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(185, 95, 255), (240, 175, 255)], count=12, speed_scale=0.7)
+                self._spawn_burst(ix, iy, [(185, 95, 255), (240, 175, 255)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
             elif isinstance(it, SwordItem):
                 self.dino.sword_charges += gs.PLUS_COUNT_SWORD
                 self._add_score(it.bonus_points)
-                self._spawn_burst(it.x + it.width * 0.5, it.y + it.height * 0.5, [(220, 230, 250), (255, 215, 90)], count=12, speed_scale=0.7)
+                self._spawn_burst(ix, iy, [(220, 230, 250), (255, 215, 90)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
+            elif isinstance(it, MagnetItem):
+                self.magnet_timer = gs.MAGNET_BUFF_DURATION
+                self.dino.magnet_active = True
+                self._add_score(it.bonus_points)
+                self._spawn_burst(ix, iy, [(255, 200, 60), (235, 65, 75)], count=14, speed_scale=0.8)
+                self.floating_texts.append(FloatingText(ix - 40, iy - 24, t("float_magnet"), (255, 220, 80)))
+                play_sound("magnet_pickup", volume=0.8)
+            elif isinstance(it, SlowMoItem):
+                dur = gs.SLOWMO_BUFF_DURATION + float(passive.get("slowmo_bonus_sec", 0.0))
+                if self.dino.is_jumping:
+                    self._slowmo_pending = max(self._slowmo_pending, dur)
+                else:
+                    self.slowmo_timer = dur
+                    self.speed_timer = 0.0
+                self._add_score(it.bonus_points)
+                self._spawn_burst(ix, iy, [(95, 225, 255), (210, 248, 255)], count=14, speed_scale=0.75)
+                self.floating_texts.append(FloatingText(ix - 40, iy - 24, t("float_slowmo"), (115, 235, 255)))
+                play_sound("slowmo_start", volume=0.8)
+            elif isinstance(it, DoubleJumpItem):
+                self.double_jump_timer = gs.DOUBLE_JUMP_BUFF_DURATION + float(passive.get("double_jump_bonus_sec", 0.0))
+                self.dino.double_jump_enabled = True
+                self._add_score(it.bonus_points)
+                self._spawn_burst(ix, iy, [(120, 245, 210), (240, 255, 255)], count=14, speed_scale=0.8)
+                self.floating_texts.append(FloatingText(ix - 40, iy - 24, t("float_double_jump"), (125, 250, 210)))
+                play_sound("item_pickup", volume=0.8)
+            elif isinstance(it, MysteryChestItem):
+                self.chests_opened += 1
+                self._add_score(it.bonus_points)
+                roll = random.choice(("coins", "swords", "combo"))
+                if roll == "coins":
+                    gain = 15 * mult
+                    self.coins_earned += gain
+                    self._add_score(15)
+                    msg = f"+{gain} {t('coins_label')}!"
+                    col = (255, 225, 75)
+                elif roll == "swords":
+                    self.dino.sword_charges += 2
+                    msg = t("float_chest_swords")
+                    col = (230, 238, 255)
+                else:
+                    self.dino.has_shield = True
+                    self.shield_timer = max(self.shield_timer, 6.0)
+                    self.magnet_timer = max(self.magnet_timer, 6.0)
+                    self.dino.magnet_active = True
+                    msg = t("float_chest_combo")
+                    col = (95, 235, 255)
+                self._spawn_burst(ix, iy, [(255, 215, 60), (255, 130, 50), (255, 255, 255)], count=22, speed_scale=1.1)
+                self.floating_texts.append(FloatingText(ix - 55, iy - 30, msg, col))
+                play_sound("chest_open", volume=0.85)
             self.items.remove(it)
 
     def check_collision(self) -> bool:
@@ -375,6 +528,10 @@ class GameManager:
                 score=self.score,
                 obstacles_dodged=self.obstacles_dodged,
                 coins_earned=self.coins_earned,
+                maps_visited=list(self.maps_visited),
+                chests_opened=self.chests_opened,
+                double_jumps_used=self.double_jumps_used,
+                cyber_score=self.score if "cyber" in self.maps_visited else 0,
             )
             self.is_new_record = is_new
             self.highscore = get_profile().get_highscore(self.mode)
@@ -385,9 +542,10 @@ class GameManager:
         """Cập nhật 1 bước mô phỏng chuẩn Delta-Time."""
         dt = max(0.0, min(dt, gs.MAX_DT))
 
-        # Cập nhật hiệu ứng hạt & UI toast kể cả khi vừa thua/thắng
+        # Cập nhật hiệu ứng hạt, chữ nổi & UI toast kể cả khi vừa thua/thắng
         self.particles = [p for p in self.particles if p.update(dt)]
         self.dust_particles = [p for p in self.dust_particles if p.update(dt)]
+        self.floating_texts = [ft for ft in self.floating_texts if ft.update(dt)]
         if self.shake_timer > 0.0:
             self.shake_timer = max(0.0, self.shake_timer - dt)
         if self.flash_timer > 0.0:
@@ -432,26 +590,57 @@ class GameManager:
             self.speed_timer = max(0.0, self.speed_timer - dt)
         if self.x2_timer > 0.0:
             self.x2_timer = max(0.0, self.x2_timer - dt)
+        if self.magnet_timer > 0.0:
+            self.magnet_timer = max(0.0, self.magnet_timer - dt)
+            if self.magnet_timer <= 0.0:
+                self.dino.magnet_active = False
+        if self.slowmo_timer > 0.0:
+            self.slowmo_timer = max(0.0, self.slowmo_timer - dt)
+        if self._slowmo_pending > 0.0 and not self.dino.is_jumping:
+            self.slowmo_timer = max(self.slowmo_timer, self._slowmo_pending)
+            self._slowmo_pending = 0.0
+            self.speed_timer = 0.0
+        if self.double_jump_timer > 0.0:
+            self.double_jump_timer = max(0.0, self.double_jump_timer - dt)
+            if self.double_jump_timer <= 0.0:
+                self.dino.double_jump_enabled = False
 
-        # Tốc độ tăng dần theo điểm và độ khó
-        max_spd = gs.OBSTACLE_SPEED_MAX * (1.2 if self.mode == "endless" else 1.0) * self.difficulty_mult
+        # Tốc độ tăng dần theo điểm, độ khó và hệ số tốc độ bản đồ
+        max_spd = gs.OBSTACLE_SPEED_MAX * (1.2 if self.mode == "endless" else 1.0) * self.difficulty_mult * self.map_cfg.speed_mult
         base_speed = min(
             (gs.OBSTACLE_SPEED_MIN + (self.score // gs.SPEED_INCREASE_INTERVAL) * gs.SPEED_INCREASE_AMOUNT)
-            * self.difficulty_mult,
+            * self.difficulty_mult
+            * self.map_cfg.speed_mult,
             max_spd,
         )
-        self.game_speed = base_speed * (gs.SPEED_BUFF_MULTIPLIER if self.speed_timer > 0.0 else 1.0)
+        speed_factor = 1.0
+        if self.slowmo_timer > 0.0:
+            speed_factor = gs.SLOWMO_SPEED_MULTIPLIER
+        elif self.speed_timer > 0.0:
+            speed_factor = gs.SPEED_BUFF_MULTIPLIER
+        self.game_speed = base_speed * speed_factor
 
-        # Cập nhật Dino & bụi chân
+        # Cập nhật Dino & bụi chân / vệt trail riêng theo Skin & Map
         self.dino.update(jump_held=jump_held, dt=dt)
+        if self.dino.just_double_jumped:
+            self.double_jumps_used += 1
+            self._spawn_burst(
+                self.dino.x + self.dino.width * 0.5,
+                self.dino.y + self.dino.height - 6,
+                [(120, 245, 255), (240, 255, 255), *self.dino.trail_colors],
+                count=12,
+                speed_scale=0.65,
+            )
         if self.dino.just_landed:
             for _ in range(5):
-                self.dust_particles.append(DustParticle(self.dino.x + 28, self.dino.ground_y - 4))
+                col = random.choice([self.map_cfg.dust_color, *self.dino.trail_colors])
+                self.dust_particles.append(DustParticle(self.dino.x + 28, self.dino.ground_y - 4, color=col))
         elif self.dino.is_on_ground:
             self._dust_accum += dt
             if self._dust_accum >= 0.09:
                 self._dust_accum = 0.0
-                self.dust_particles.append(DustParticle(self.dino.x + 18, self.dino.ground_y - 4))
+                col = random.choice(self.dino.trail_colors) if self.dino.folder != "dino" else self.map_cfg.dust_color
+                self.dust_particles.append(DustParticle(self.dino.x + 18, self.dino.ground_y - 4, color=col))
 
         # Cập nhật chướng ngại vật & vật phẩm
         step = dt * gs.REF_FPS
@@ -480,6 +669,7 @@ class GameManager:
         for it in self.items:
             it.speed = self.game_speed
             it.update(dt=dt)
+        self._apply_magnet_pull(dt)
         self.items = [it for it in self.items if not it.is_off_screen()]
 
         self.ui.update(self.game_speed, dt=dt)
@@ -501,7 +691,7 @@ class GameManager:
         shake = (
             (random.randint(-6, 6), random.randint(-5, 5)) if self.shake_timer > 0.0 else (0, 0)
         )
-        self.ui.draw_environment(self.screen, bg_index=self._bg_index, shake_offset=shake)
+        self.ui.draw_environment(self.screen, bg_index=self._bg_index, shake_offset=shake, map_id=self.map_id)
 
         # Vẽ thực thể & hạt TRƯỚC các lớp overlay Pause / Game Over
         for d in self.dust_particles:
@@ -513,6 +703,11 @@ class GameManager:
         self.dino.draw(self.screen)
         for p in self.particles:
             p.draw(self.screen)
+        for ft in self.floating_texts:
+            ft.draw(self.screen)
+
+        if self.slowmo_timer > 0.0:
+            self.ui.draw_slowmo_overlay(self.screen)
 
         if self.flash_timer > 0.0:
             self.screen.blit(get_overlay_surface(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT, (255, 60, 40, 85)), (0, 0))
@@ -524,7 +719,9 @@ class GameManager:
             secs = int(self.time_remaining) % 60
             extra = f"{t('time')}: {mins:02d}:{secs:02d}"
         elif self.mode == "endless":
-            extra = f"{t('speed')}: {self.game_speed:.1f}x"
+            extra = f"{t(self.map_cfg.name_key)}  |  {self.game_speed:.1f}x"
+        else:
+            extra = t(self.map_cfg.name_key)
 
         self.ui.draw_score(
             self.screen,
@@ -540,6 +737,9 @@ class GameManager:
             speed_timer=self.speed_timer,
             x2_timer=self.x2_timer,
             sword_charges=self.dino.sword_charges,
+            magnet_timer=self.magnet_timer,
+            slowmo_timer=self.slowmo_timer,
+            double_jump_timer=self.double_jump_timer,
         )
         self.ui.draw_pause_button(self.screen, mouse_pos=mouse_pos)
         self.ui.draw_milestone_and_toasts(self.screen)
@@ -750,9 +950,11 @@ class GameManager:
         ai_label = f"{t('ai_label')} ({ai_type.upper()})"
 
         def _create_match():
-            shared = SharedTrack(difficulty_mult=diff_mult) if sync_same else None
-            p_lane = LaneGame(0, "human", label=t("player"), dino_folder=settings.skin_dino, collect_data=True, difficulty_mult=diff_mult, track=shared)
-            a_lane = LaneGame(1, "ai", label=ai_label, dino_folder="ai_dino", collect_data=False, difficulty_mult=diff_mult, track=shared)
+            sel_map = getattr(settings, "selected_map", "valley")
+            match_map = "valley" if sel_map == "cycle" else get_map_config(sel_map).id
+            shared = SharedTrack(difficulty_mult=diff_mult, map_id=match_map) if sync_same else None
+            p_lane = LaneGame(0, "human", label=t("player"), dino_folder=settings.skin_dino, collect_data=True, difficulty_mult=diff_mult, track=shared, map_id=match_map)
+            a_lane = LaneGame(1, "ai", label=ai_label, dino_folder="ai_dino", collect_data=False, difficulty_mult=diff_mult, track=shared, map_id=match_map)
             opp = AIOpponent(ai_type=ai_type, difficulty=settings.ai_difficulty)
             return p_lane, a_lane, opp
 
@@ -955,9 +1157,11 @@ class GameManager:
         p2_skin = "dino2" if p1_skin != "dino2" else "dino3"
 
         def _create_pvp():
-            shared = SharedTrack(difficulty_mult=diff_mult) if sync_same else None
-            l1 = LaneGame(0, "human", label=f"{t('player_1')} (↑/↓/T)", dino_folder=p1_skin, difficulty_mult=diff_mult, track=shared)
-            l2 = LaneGame(1, "human", label=f"{t('player_2')} (W/S/F)", dino_folder=p2_skin, difficulty_mult=diff_mult, track=shared)
+            sel_map = getattr(settings, "selected_map", "valley")
+            match_map = "valley" if sel_map == "cycle" else get_map_config(sel_map).id
+            shared = SharedTrack(difficulty_mult=diff_mult, map_id=match_map) if sync_same else None
+            l1 = LaneGame(0, "human", label=f"{t('player_1')} (↑/↓/T)", dino_folder=p1_skin, difficulty_mult=diff_mult, track=shared, map_id=match_map)
+            l2 = LaneGame(1, "human", label=f"{t('player_2')} (W/S/F)", dino_folder=p2_skin, difficulty_mult=diff_mult, track=shared, map_id=match_map)
             return l1, l2
 
         lane1, lane2 = _create_pvp()
