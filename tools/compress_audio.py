@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-SOUNDS_DIR = Path(__file__).resolve().parent.parent / "assets" / "sounds"
+MUSIC_DIR = Path(__file__).resolve().parent.parent / "assets" / "audio" / "music"
 MUSIC_TRACKS = ["music_menu", "music_gameplay"]
 
 
@@ -45,8 +45,8 @@ def convert_wav_to_ogg(wav_path: Path, ogg_path: Path, quality: str = "4") -> bo
 def main() -> None:
     converted = 0
     for name in MUSIC_TRACKS:
-        wav = SOUNDS_DIR / f"{name}.wav"
-        ogg = SOUNDS_DIR / f"{name}.ogg"
+        wav = MUSIC_DIR / f"{name}.wav"
+        ogg = MUSIC_DIR / f"{name}.ogg"
         if not wav.exists():
             continue
         if convert_wav_to_ogg(wav, ogg):
@@ -57,7 +57,7 @@ def main() -> None:
         else:
             print(f"[INFO] Install `ffmpeg` or `pip install soundfile` to convert {wav.name} -> {ogg.name}")
     if converted:
-        print("Done! assets_loader.py automatically prioritizes .ogg over .wav.")
+        print("Done! src/core/resources.py automatically prioritizes .ogg over .wav.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,234 @@
+"""
+World Renderer - Render môi trường màn chơi:
+- Background 2 lớp parallax (far + mid) theo từng bản đồ chủ đề
+- Lớp sương khí quyển tách nền (atmospheric depth haze)
+- Pool hạt thời tiết cố định 0-allocation (sand, embers, snow, neon_rain)
+- Mặt đường liền mạch cuộn theo tốc độ thực tế
+"""
+from __future__ import annotations
+
+import os
+import random
+from typing import Optional, Tuple
+
+import pygame
+
+import config.settings as gs
+from config.maps import get_map_config
+from src.core.paths import get_resource_path
+from src.core.resources import load_image
+from src.core.utils import get_gradient_bg
+
+_bg_cache: dict = {}
+_tile_cache: dict = {}
+_haze_cache: dict = {}
+
+
+def clear_world_cache() -> None:
+    _bg_cache.clear()
+    _tile_cache.clear()
+    _haze_cache.clear()
+
+
+def _get_bg_image(index: int, w: int, h: int) -> Optional[pygame.Surface]:
+    key = ("idx", index, w, h)
+    if key not in _bg_cache:
+        _bg_cache[key] = load_image(f"maps/valley/bg_{index}.png", (w, h))
+    return _bg_cache[key]
+
+
+def _get_map_layer_image(rel_path: Optional[str], w: int, h: int) -> Optional[pygame.Surface]:
+    if not rel_path:
+        return None
+    key = ("path", rel_path, w, h)
+    if key not in _bg_cache:
+        _bg_cache[key] = load_image(rel_path, (w, h))
+    return _bg_cache[key]
+
+
+def _get_ground_tiles(w: int, h: int, tile_rel_path: str = "maps/valley/tile.png") -> list[pygame.Surface]:
+    """Tải viên đường liền mạch cho từng bản đồ (cached theo đường dẫn & kích thước)."""
+    key = (tile_rel_path, w, h)
+    if key not in _tile_cache:
+        path = str(get_resource_path("assets", "images", *tile_rel_path.split("/")))
+        tiles: list[pygame.Surface] = []
+        if os.path.exists(path):
+            try:
+                raw = pygame.image.load(path).convert_alpha()
+                tiles.append(pygame.transform.scale(raw, (w, h)))
+            except pygame.error:
+                pass
+        if not tiles and tile_rel_path != "maps/valley/tile.png":
+            return _get_ground_tiles(w, h, "maps/valley/tile.png")
+        _tile_cache[key] = tiles
+    return _tile_cache[key]
+
+
+def _get_horizon_haze(
+    w: int,
+    h: int,
+    ground_y: int,
+    color: Tuple[int, int, int] = (225, 232, 245),
+    alpha_top: int = 32,
+    alpha_bottom: int = 110,
+) -> pygame.Surface:
+    """Lớp sương khí quyển nhẹ giúp nhân vật, chướng ngại vật và vật phẩm nổi bật sắc nét."""
+    key = (w, h, ground_y, color, alpha_top, alpha_bottom)
+    if key not in _haze_cache:
+        if len(_haze_cache) > 24:
+            _haze_cache.clear()
+        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        band_top = max(0, ground_y - 260)
+        for y in range(h):
+            if y < band_top:
+                alpha = alpha_top
+            elif y <= ground_y:
+                t_val = (y - band_top) / max(1, ground_y - band_top)
+                alpha = int(alpha_top + (alpha_bottom - alpha_top) * t_val)
+            else:
+                alpha = 0
+            if alpha > 0:
+                pygame.draw.line(surf, (*color, alpha), (0, y), (w, y))
+        _haze_cache[key] = surf
+    return _haze_cache[key]
+
+
+class WorldRenderer:
+    """Vẽ cảnh quan 2 lớp parallax, thời tiết và mặt đường liền mạch cho từng MapConfig."""
+
+    def __init__(self, width: int = gs.SCREEN_WIDTH, height: int = gs.SCREEN_HEIGHT, ground_y: int = gs.GROUND_Y) -> None:
+        self.width = width
+        self.height = height
+        self.ground_y = ground_y
+        self.ground_offset = 0.0
+        self.bg_offset = 0.0
+        self.mid_offset = 0.0
+
+        rng = random.Random(314)
+        self._weather_pool: list[list[float]] = [
+            [
+                rng.uniform(0.0, float(width)),
+                rng.uniform(0.0, float(ground_y)),
+                rng.uniform(0.7, 1.35),
+                rng.uniform(2.0, 4.0),
+            ]
+            for _ in range(28)
+        ]
+        self._weather_time: float = 0.0
+
+    def reset_scroll(self) -> None:
+        self.ground_offset = 0.0
+        self.bg_offset = 0.0
+        self.mid_offset = 0.0
+
+    def update(self, game_speed: float, dt: float = 1.0 / 60.0) -> None:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        step = dt * gs.REF_FPS
+        self.ground_offset = (self.ground_offset + game_speed * step) % 360.0
+        self.bg_offset = (self.bg_offset + game_speed * 0.16 * step) % float(self.width)
+        self.mid_offset = (self.mid_offset + game_speed * 0.38 * step) % float(self.width)
+        self._weather_time += dt
+
+    def _draw_weather(self, screen: pygame.Surface, weather_type: str, color: Tuple[int, int, int]) -> None:
+        if weather_type == "none":
+            return
+        dt_step = 1.0 / 60.0
+        w, gy = float(self.width), float(self.ground_y)
+        for p in self._weather_pool:
+            spd = p[2]
+            sz = max(2, int(p[3]))
+            if weather_type == "sand":
+                p[0] -= 340.0 * spd * dt_step
+                p[1] += 28.0 * spd * dt_step
+                if p[0] < -12:
+                    p[0] = w + 8
+                    p[1] = (p[1] + 97.0) % max(1.0, gy)
+                pygame.draw.line(
+                    screen, color, (int(p[0]), int(p[1])), (int(p[0] + 10 + sz * 2), int(p[1] - 1)), 2
+                )
+            elif weather_type == "embers":
+                p[0] -= 95.0 * spd * dt_step
+                p[1] -= 72.0 * spd * dt_step
+                if p[1] < -8 or p[0] < -8:
+                    p[0] = (p[0] + w + 137.0) % w
+                    p[1] = gy - 4.0
+                pygame.draw.circle(screen, color, (int(p[0]), int(p[1])), max(2, sz - 1))
+            elif weather_type == "snow":
+                p[0] -= 75.0 * spd * dt_step
+                p[1] += 88.0 * spd * dt_step
+                if p[1] > gy or p[0] < -8:
+                    p[0] = (p[0] + w + 173.0) % w
+                    p[1] = -4.0
+                pygame.draw.circle(screen, color, (int(p[0]), int(p[1])), max(2, sz - 1))
+            elif weather_type == "neon_rain":
+                p[0] -= 65.0 * spd * dt_step
+                p[1] += 420.0 * spd * dt_step
+                if p[1] > gy or p[0] < -8:
+                    p[0] = (p[0] + w + 191.0) % w
+                    p[1] = -10.0
+                pygame.draw.line(screen, color, (int(p[0]), int(p[1])), (int(p[0] + 3), int(p[1] - 14)), 2)
+
+    def draw_environment(
+        self,
+        screen: pygame.Surface,
+        bg_index: int = 1,
+        shake_offset: Tuple[int, int] = (0, 0),
+        map_id: str = "valley",
+    ) -> None:
+        ox, oy = shake_offset
+        cfg = get_map_config(map_id)
+
+        if cfg.bg_far_path:
+            far_img = _get_map_layer_image(cfg.bg_far_path, self.width, self.height)
+            mid_img = _get_map_layer_image(cfg.bg_mid_path, self.width, self.height)
+        else:
+            far_img = _get_bg_image(bg_index, self.width, self.height)
+            mid_img = None
+
+        if far_img is not None:
+            x1 = -int(self.bg_offset) + ox
+            screen.blit(far_img, (x1, oy))
+            screen.blit(far_img, (x1 + self.width, oy))
+            if mid_img is not None:
+                mx1 = -int(self.mid_offset) + ox
+                screen.blit(mid_img, (mx1, oy))
+                screen.blit(mid_img, (mx1 + self.width, oy))
+            screen.blit(
+                _get_horizon_haze(
+                    self.width,
+                    self.height,
+                    self.ground_y,
+                    color=cfg.haze_color,
+                    alpha_top=cfg.haze_alpha_top,
+                    alpha_bottom=cfg.haze_alpha_bottom,
+                ),
+                (0, 0),
+            )
+        else:
+            screen.blit(get_gradient_bg(self.width, self.height, bg_index=bg_index), (ox, oy))
+
+        self._draw_weather(screen, cfg.weather_type, cfg.weather_color)
+
+        tile_top = self.ground_y - 20
+        tile_h = (self.height - tile_top) + 12
+        tile_w = 128
+        tiles = _get_ground_tiles(tile_w, tile_h, tile_rel_path=cfg.tile_path)
+        if tiles:
+            tile = tiles[0]
+            start_x = -int(self.ground_offset % tile_w) + ox
+            x = start_x
+            while x < self.width + tile_w:
+                screen.blit(tile, (x, tile_top + oy))
+                x += tile_w
+            pygame.draw.line(
+                screen, cfg.ground_line_color, (0, tile_top + 2 + oy), (self.width, tile_top + 2 + oy), 2
+            )
+        else:
+            pygame.draw.rect(
+                screen,
+                cfg.fallback_ground_color,
+                (0, self.ground_y + oy, self.width, self.height - self.ground_y),
+            )
+            pygame.draw.line(
+                screen, cfg.ground_line_color, (0, self.ground_y + oy), (self.width, self.ground_y + oy), 3
+            )

@@ -10,7 +10,7 @@ ROOT = Path(SPECPATH).parent
 
 datas = [
     (str(ROOT / "assets"), "assets"),
-    (str(ROOT / "config" / "neat-config.txt"), "config"),
+    (str(ROOT / "config" / "neat_config.txt"), "config"),
 ]
 
 excludes = [
@@ -56,7 +56,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,
-    icon=str(ROOT / "assets" / "images" / "app_icon.ico"),
+    icon=str(ROOT / "assets" / "images" / "ui" / "app_icon.ico"),
 )
 
 coll = COLLECT(

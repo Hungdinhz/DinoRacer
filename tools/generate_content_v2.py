@@ -70,7 +70,7 @@ def _add_pixel_outline(img: Image.Image, outline_col: tuple[int, int, int, int] 
 
 def _tint_slash_sheet(target_path: Path, palette_fn) -> None:
     """Tạo slash_sword.png mang màu năng lượng riêng từ template gốc."""
-    src_path = IMG_DIR / "dino" / "slash_sword.png"
+    src_path = IMG_DIR / "characters" / "dino" / "slash_sword.png"
     if not src_path.exists():
         return
     with Image.open(src_path) as im:
@@ -923,7 +923,7 @@ def generate_unique_skins() -> None:
     anim_counts = {"idle": 3, "move": 6, "jump": 4, "bow": 6}
 
     for skin_id, draw_fn, slash_palette in specs:
-        out_dir = IMG_DIR / skin_id
+        out_dir = IMG_DIR / "characters" / skin_id
         out_dir.mkdir(parents=True, exist_ok=True)
         for anim, count in anim_counts.items():
             frames = [draw_fn(anim, i) for i in range(count)]
@@ -950,9 +950,9 @@ def generate_new_items() -> None:
     # Sóng từ trường vàng phía trên
     d.arc((18, 2, 46, 18), 200, 340, fill=(255, 222, 72, 255), width=3)
     d.arc((24, 6, 40, 18), 200, 340, fill=(255, 242, 165, 255), width=2)
-    _add_pixel_outline(im, (34, 18, 24, 255)).save(items_dir / "Magnet.png")
+    _add_pixel_outline(im, (34, 18, 24, 255)).save(items_dir / "magnet.png")
 
-    # 2. SlowMo.png (Đồng hồ cát thời gian khung vàng + cát xanh băng)
+    # 2. slowmo.png (Đồng hồ cát thời gian khung vàng + cát xanh băng)
     im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     # Khung trên & dưới bằng vàng
@@ -965,9 +965,9 @@ def generate_new_items() -> None:
     d.polygon([(21, 18), (43, 18), (34, 30), (30, 30)], fill=(65, 215, 255, 255))
     d.line([(32, 30), (32, 44)], fill=(120, 245, 255, 255), width=2)
     d.polygon([(32, 38), (45, 49), (19, 49)], fill=(65, 215, 255, 255))
-    _add_pixel_outline(im, (24, 34, 62, 255)).save(items_dir / "SlowMo.png")
+    _add_pixel_outline(im, (24, 34, 62, 255)).save(items_dir / "slowmo.png")
 
-    # 3. DoubleJump.png (Lông vũ / Cánh gió nhảy kép xanh-trắng)
+    # 3. double_jump.png (Lông vũ / Cánh gió nhảy kép xanh-trắng)
     im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     # Cánh lông vũ vươn chéo lên
@@ -976,8 +976,8 @@ def generate_new_items() -> None:
     d.line([(10, 54), (48, 12)], fill=(255, 228, 95, 255), width=3)
     # Vòng gió xoáy dưới chân lông vũ
     d.arc((10, 42, 54, 60), 10, 175, fill=(145, 240, 255, 255), width=4)
-    _add_pixel_outline(im, (22, 48, 86, 255)).save(items_dir / "DoubleJump.png")
-    print("[OK] Generated 3 new item sprites: Magnet.png, SlowMo.png, DoubleJump.png")
+    _add_pixel_outline(im, (22, 48, 86, 255)).save(items_dir / "double_jump.png")
+    print("[OK] Generated 3 new item sprites: magnet.png, slowmo.png, double_jump.png")
 
 
 def generate_all_v2() -> None:

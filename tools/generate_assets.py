@@ -42,12 +42,13 @@ def _recolor_sprite(img: Image.Image, mode: str) -> Image.Image:
 
 
 def generate_skins() -> None:
-    src_dir = IMG_DIR / "dino"
+    char_dir = IMG_DIR / "characters"
+    src_dir = char_dir / "dino"
     targets = [("dino2", "inferno"), ("dino3", "frost")]
     files = ["idle.png", "move.png", "jump.png", "bow.png", "slash_sword.png"]
 
     for folder_name, mode in targets:
-        out_dir = IMG_DIR / folder_name
+        out_dir = char_dir / folder_name
         out_dir.mkdir(parents=True, exist_ok=True)
         for fname in files:
             src_file = src_dir / fname
@@ -61,7 +62,7 @@ def generate_skins() -> None:
 
 def generate_app_icons() -> None:
     """Tạo app_icon.png (512x512) và app_icon.ico (multi-size) sắc nét."""
-    idle_path = IMG_DIR / "dino" / "idle.png"
+    idle_path = IMG_DIR / "characters" / "dino" / "idle.png"
     size = 512
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
@@ -99,8 +100,10 @@ def generate_app_icons() -> None:
             dino_big = frame.resize((300, 300), Image.Resampling.NEAREST)
             final_icon.alpha_composite(dino_big, (106, 118))
 
-    png_out = IMG_DIR / "app_icon.png"
-    ico_out = IMG_DIR / "app_icon.ico"
+    ui_dir = IMG_DIR / "ui"
+    ui_dir.mkdir(parents=True, exist_ok=True)
+    png_out = ui_dir / "app_icon.png"
+    ico_out = ui_dir / "app_icon.ico"
     final_icon.save(png_out, format="PNG")
     final_icon.save(
         ico_out,

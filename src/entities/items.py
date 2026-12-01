@@ -1,0 +1,230 @@
+"""
+Items - 9 loại vật phẩm & power-up (chuẩn snake_case trong assets/images/items/):
+Coin, Shield, SpeedItem, X2Item, SwordItem, MagnetItem, SlowMoItem, DoubleJumpItem, MysteryChestItem.
+"""
+from __future__ import annotations
+
+import math
+import random
+import pygame
+
+import config.settings as gs
+from src.core.resources import get_item_sprite, get_sheet
+from src.core.utils import get_cached_font
+
+
+class Item:
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        self.x: float = float(x)
+        self.y: float = 0.0
+        self.base_y: float = 0.0
+        self.ground_y: int = ground_y
+        self.speed: float = float(speed)
+        self.width: int = 0
+        self.height: int = 0
+        self.bonus_points: int = 0
+        self.is_collected: bool = False
+        self._bob_phase: float = (x * 0.02) % (2.0 * math.pi)
+
+    def update(self, dt: float = 1.0 / 60.0) -> None:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        self.x -= self.speed * (dt * gs.REF_FPS)
+        self._bob_phase += dt * 4.5
+        self.y = self.base_y + math.sin(self._bob_phase) * 4.0
+
+    def draw(self, screen: pygame.Surface) -> None:
+        raise NotImplementedError
+
+    def get_rect(self) -> pygame.Rect:
+        return pygame.Rect(int(self.x), int(self.y), self.width, self.height)
+
+    def is_off_screen(self) -> bool:
+        return (self.x + self.width) < -10
+
+
+class Coin(Item):
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, y_offset: float = 0.0) -> None:
+        super().__init__(x, speed, ground_y=ground_y)
+        self.width = gs.COIN_WIDTH
+        self.height = gs.COIN_HEIGHT
+        self.base_y = float(ground_y - self.height - 22 - y_offset)
+        self.y = self.base_y
+        self.bonus_points = 2
+        self._font = get_cached_font("vn", 20, bold=True)
+        self.current_frame = 0.0
+        self.animation_fps = 10.0
+        self.frames = get_sheet("items/coin.png", 4, self.width, self.height)
+
+    def update(self, dt: float = 1.0 / 60.0) -> None:
+        super().update(dt)
+        if self.frames:
+            self.current_frame = (self.current_frame + max(0.0, min(dt, gs.MAX_DT)) * self.animation_fps) % len(self.frames)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        if self.frames:
+            screen.blit(self.frames[int(self.current_frame)], (int(self.x), int(self.y)))
+        else:
+            center = (int(self.x + self.width // 2), int(self.y + self.height // 2))
+            pygame.draw.circle(screen, (255, 215, 0), center, self.width // 2)
+            text = self._font.render("$", True, (150, 95, 10))
+            screen.blit(text, text.get_rect(center=center))
+
+
+class _SimplePowerup(Item):
+    _sprite_key: str = ""
+    _fallback_color: tuple[int, int, int] = (200, 200, 200)
+    _fallback_label: str = "?"
+    _fallback_text_color: tuple[int, int, int] = (255, 255, 255)
+
+    def __init__(self, x: float, speed: float, width: int, height: int, y_pad: int, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, ground_y=ground_y)
+        self.width = width
+        self.height = height
+        self.base_y = float(ground_y - self.height - y_pad)
+        self.y = self.base_y
+        self.bonus_points = 5
+        self._font = get_cached_font("vn", 20, bold=True)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        sprite = get_item_sprite(self._sprite_key)
+        if sprite is not None:
+            screen.blit(sprite, (int(self.x), int(self.y)))
+        else:
+            center = (int(self.x + self.width // 2), int(self.y + self.height // 2))
+            pygame.draw.circle(screen, self._fallback_color, center, self.width // 2)
+            text = self._font.render(self._fallback_label, True, self._fallback_text_color)
+            screen.blit(text, text.get_rect(center=center))
+
+
+class Shield(_SimplePowerup):
+    _sprite_key = "shield"
+    _fallback_color = (0, 191, 255)
+    _fallback_label = "S"
+    _fallback_text_color = (25, 25, 112)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, gs.ITEM_WIDTH, gs.ITEM_HEIGHT, 14, ground_y=ground_y)
+
+
+class SpeedItem(_SimplePowerup):
+    _sprite_key = "speed"
+    _fallback_color = (255, 85, 30)
+    _fallback_label = "F"
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, gs.ITSPEED_WIDTH, gs.ITSPEED_HEIGHT, 12, ground_y=ground_y)
+
+
+class X2Item(_SimplePowerup):
+    _sprite_key = "x2"
+    _fallback_color = (150, 70, 235)
+    _fallback_label = "x2"
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, gs.X2COIN_WIDTH, gs.X2COIN_HEIGHT, 12, ground_y=ground_y)
+
+
+class SwordItem(_SimplePowerup):
+    _sprite_key = "sword"
+    _fallback_color = (215, 225, 240)
+    _fallback_label = "K"
+    _fallback_text_color = (40, 50, 70)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, gs.SWORD_ITEM_WIDTH, gs.SWORD_ITEM_HEIGHT, 12, ground_y=ground_y)
+
+
+class MagnetItem(_SimplePowerup):
+    _sprite_key = "magnet"
+    _fallback_color = (235, 65, 75)
+    _fallback_label = "M"
+    _fallback_text_color = (255, 235, 110)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, gs.MAGNET_ITEM_WIDTH, gs.MAGNET_ITEM_HEIGHT, 14, ground_y=ground_y)
+
+
+class SlowMoItem(_SimplePowerup):
+    _sprite_key = "slowmo"
+    _fallback_color = (75, 210, 255)
+    _fallback_label = "T"
+    _fallback_text_color = (18, 30, 62)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, gs.SLOWMO_ITEM_WIDTH, gs.SLOWMO_ITEM_HEIGHT, 14, ground_y=ground_y)
+
+
+class DoubleJumpItem(_SimplePowerup):
+    _sprite_key = "double_jump"
+    _fallback_color = (115, 235, 255)
+    _fallback_label = "2J"
+    _fallback_text_color = (20, 48, 86)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, gs.DOUBLE_JUMP_ITEM_WIDTH, gs.DOUBLE_JUMP_ITEM_HEIGHT, 16, ground_y=ground_y)
+
+
+class MysteryChestItem(Item):
+    """Rương Kho Báu Bí Ẩn (hiếm): +15 Xu, +2 Kiếm hoặc Combo Khiên + Nam Châm."""
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+        super().__init__(x, speed, ground_y=ground_y)
+        self.width = gs.CHEST_ITEM_WIDTH
+        self.height = gs.CHEST_ITEM_HEIGHT
+        self.base_y = float(ground_y - self.height - 12)
+        self.y = self.base_y
+        self.bonus_points = 10
+        self._font = get_cached_font("vn", 22, bold=True)
+        self.frames = get_sheet("items/chest.png", 4, self.width, self.height)
+        self.current_frame = 0.0
+
+    def update(self, dt: float = 1.0 / 60.0) -> None:
+        super().update(dt)
+        if self.frames:
+            self.current_frame = (self.current_frame + max(0.0, min(dt, gs.MAX_DT)) * 4.5) % len(self.frames)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        cx = int(self.x + self.width * 0.5)
+        cy = int(self.y + self.height * 0.5)
+        pulse = int(math.sin(self._bob_phase * 1.4) * 3)
+        pygame.draw.circle(screen, (255, 215, 75), (cx, cy), self.width // 2 + 5 + pulse, 2)
+        if self.frames:
+            screen.blit(self.frames[int(self.current_frame)], (int(self.x), int(self.y)))
+        else:
+            sprite = get_item_sprite("chest")
+            if sprite is not None:
+                screen.blit(sprite, (int(self.x), int(self.y)))
+            else:
+                pygame.draw.rect(screen, (210, 145, 40), self.get_rect(), border_radius=8)
+                text = self._font.render("?", True, (255, 245, 190))
+                screen.blit(text, text.get_rect(center=(cx, cy)))
+
+
+POWERUP_CLASS_MAP = {
+    "shield": Shield,
+    "speed": SpeedItem,
+    "x2": X2Item,
+    "sword": SwordItem,
+    "magnet": MagnetItem,
+    "slowmo": SlowMoItem,
+    "double_jump": DoubleJumpItem,
+    "chest": MysteryChestItem,
+}
+
+
+def choose_weighted_powerup(rng=None) -> str:
+    r = rng if rng is not None else random
+    keys = list(gs.POWERUP_WEIGHTS.keys())
+    weights = [gs.POWERUP_WEIGHTS[k] for k in keys]
+    pick = r.uniform(0.0, float(sum(weights)))
+    upto = 0.0
+    for k, w in zip(keys, weights):
+        upto += w
+        if pick <= upto:
+            return k
+    return keys[0]
+
+
+def create_powerup_by_kind(kind: str, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> Item:
+    cls = POWERUP_CLASS_MAP.get(kind, Shield)
+    return cls(x, speed, ground_y=ground_y)

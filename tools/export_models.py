@@ -65,7 +65,7 @@ def export_neat_genome(genome_path: Path, config_path: Path, out_path: Path) -> 
         json.dump(spec, f, indent=2)
 
     # Verify numerical equivalence against neat.nn.FeedForwardNetwork
-    from src.ai_inference import PureNeatNetwork
+    from src.ai.inference import PureNeatNetwork
     pure_net = PureNeatNetwork(spec)
     max_diff = 0.0
     import random
@@ -136,7 +136,7 @@ def export_supervised_models(jump_pkl: Path, duck_pkl: Path, out_path: Path) -> 
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(bundle, f)
 
-    from src.ai_inference import PureMLPClassifier
+    from src.ai.inference import PureMLPClassifier
     jm = PureMLPClassifier(bundle["jump"])
     dm = PureMLPClassifier(bundle["duck"])
     sample_in = [0.2, 0.0, 0.8, 0.2, 0.0, 0.0, 0.0, 0.5]
@@ -152,7 +152,7 @@ def main() -> None:
         neat_src = ROOT / "best_genome.pkl"
     export_neat_genome(
         neat_src,
-        ROOT / "config" / "neat-config.txt",
+        ROOT / "config" / "neat_config.txt",
         OUT_DIR / "neat_best.json",
     )
     export_supervised_models(

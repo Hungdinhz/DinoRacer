@@ -10,7 +10,7 @@ Hiện 2 file nhạc nền `.wav` (`music_menu.wav`, `music_gameplay.wav`) chi�
 pip install soundfile
 python tools/compress_audio.py
 ```
-Sau khi có `music_menu.ogg` và `music_gameplay.ogg` (~3 MB), bạn có thể xóa hoặc di chuyển 2 file `.wav` lớn ra ngoài thư mục `assets/sounds/` — `src/assets_loader.py` đã tự động ưu tiên `.ogg`.
+Sau khi có `music_menu.ogg` và `music_gameplay.ogg` (~3 MB), bạn có thể xóa hoặc di chuyển 2 file `.wav` lớn ra ngoài thư mục `assets/audio/music/` — `src/core/resources.py` đã tự động ưu tiên `.ogg`.
 
 ---
 
@@ -79,7 +79,7 @@ Cách nhanh, sạch và ổn định nhất cho phiên bản v1.0 là bọc bả
 - [ ] **Data Safety Form**: Khai báo *"No, my app does not collect or share any user data"* (đúng với bản v1.0 Offline-First).
 - [ ] **Content Rating (IARC)**: Khai báo game arcade thân thiện mọi lứa tuổi (`Everyone / PEGI 3`).
 - [ ] **Tài sản Store**:
-  - App Icon `512x512 PNG`: đã tạo sẵn tại `assets/images/app_icon.png`.
+  - App Icon `512x512 PNG`: đã tạo sẵn tại `assets/images/ui/app_icon.png`.
   - Feature Graphic `1024x500 PNG`: chụp banner màn hình Menu hoặc gameplay kèm logo.
   - Ít nhất 4 ảnh chụp màn hình ngang (`1280x720`) của Classic, PVE vs AI, Skin Shop và Achievements.
 - [ ] **Closed Testing (tài khoản cá nhân mới)**: Mời tối thiểu **12 người test thử liên tục trong 14 ngày** trước khi Google Play mở khóa nút xuất bản công khai (Production).

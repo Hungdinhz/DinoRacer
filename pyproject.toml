@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dinoracer-ultimate"
+version = "2.0.0"
+description = "DinoRacer Ultimate - Multi-mode Arcade Runner with Pure-Python AI (NEAT/MLP), 5 Themed Biomes, and 8 Unlockable Skins"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pygame>=2.5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "numpy>=1.26.0",
+    "pillow>=10.0.0",
+    "neat-python>=0.92",
+    "pyinstaller>=6.0.0",
+]
+
+[project.scripts]
+dinoracer = "main:main"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+exclude = ["build", "dist", ".venv", "__pycache__"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
