@@ -88,12 +88,17 @@ async def main() -> None:
             ai_type = choice.split(":", 1)[1]
             play_music("music_gameplay", loop=True, force_restart=True)
             game = GameManager(screen)
-            outcome = await game.run_pve_mode(ai_type=ai_type)
+            outcome = await game.run_pve_mode(
+                ai_type=ai_type,
+                same_obstacles=(get_settings().lane_sync == "same"),
+            )
 
         elif choice == "PVP(VS PLAYER)":
             play_music("music_gameplay", loop=True, force_restart=True)
             game = GameManager(screen)
-            outcome = await game.run_pvp_mode()
+            outcome = await game.run_pvp_mode(
+                same_obstacles=(get_settings().lane_sync == "same"),
+            )
 
         elif choice == "NEAT Training" and not is_web():
             stop_music()

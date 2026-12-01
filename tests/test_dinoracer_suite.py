@@ -258,12 +258,13 @@ class DinoRacerVerificationSuite(unittest.TestCase):
             lane.draw(self.screen, 0)
         lane.flush_collected_data()
 
-        # Smoke test all 9 Menu screens render cleanly
+        # Smoke test all 10 Menu screens render cleanly
         menu = Menu(self.screen)
         for st in (
             Menu.STATE_MAIN,
             Menu.STATE_SOLO,
             Menu.STATE_AI_SELECT,
+            Menu.STATE_PVP_SETUP,
             Menu.STATE_SHOP,
             Menu.STATE_ACHIEVEMENTS,
             Menu.STATE_STATS,
@@ -276,9 +277,11 @@ class DinoRacerVerificationSuite(unittest.TestCase):
             if st == Menu.STATE_MAIN:
                 menu._draw_main((640, 360))
             elif st == Menu.STATE_SOLO:
-                menu._draw_solo()
+                menu._draw_solo((640, 360))
             elif st == Menu.STATE_AI_SELECT:
-                menu._draw_ai_select()
+                menu._draw_ai_select((640, 360))
+            elif st == Menu.STATE_PVP_SETUP:
+                menu._draw_pvp_setup((640, 360))
             elif st == Menu.STATE_SHOP:
                 menu._draw_shop((640, 360))
             elif st == Menu.STATE_ACHIEVEMENTS:
@@ -405,6 +408,78 @@ class DinoRacerVerificationSuite(unittest.TestCase):
                             overlap_x,
                             f"Item {type(it).__name__} at x={ir.x}..{ir.right} collided with {type(obs).__name__} at x={obs.x:.1f}..{obs.x + obs.width:.1f}",
                         )
+
+    def test_10_active_sword_slash_lane_sync_and_pause_quick_settings(self) -> None:
+        from src.game_manager import GameManager
+        from src.lane_game import LaneGame
+        from src.menu import Menu
+        from src.obstacle import Cactus
+        from src.storage import get_settings
+        from src.ui import UILayer
+
+        # 1. Kiếm phải chém vỡ vật cản tiến vào trong SUỐT thời gian hoạt ảnh chém đang chạy (không chết oan!)
+        gm = GameManager(self.screen, mode="classic")
+        gm.show_tutorial = False
+        gm.dino.sword_charges = 1
+        # Đặt cây ngay ngoài tầm lúc vừa bấm T (x=340 > slash_right≈304), rồi lao vào vệt kiếm sau vài frame
+        c = Cactus(gm.dino.x + 240, 7.5)
+        gm.obstacles = [c]
+        gm.try_sword_slash()
+        self.assertTrue(gm.dino.slash_effect_active)
+        self.assertIn(c, gm.obstacles)  # Chưa chạm ở frame 0
+        for _ in range(10):
+            gm.update(dt=1 / 60)
+        self.assertFalse(gm.game_over, "Dino must NOT die while active sword slash is slicing the obstacle!")
+        self.assertNotIn(c, gm.obstacles, "Obstacle entering active sword slash must be destroyed")
+
+        # 2. Đồng bộ 2 làn giống nhau bằng SharedTrack: kể cả khi làn A chạy nhanh hơn (ăn SpeedItem),
+        #    chuỗi vật cản #0..#N ở cả 2 làn PHẢI giống hệt nhau 100% mãi mãi!
+        from src.track_generator import SharedTrack
+
+        shared = SharedTrack(seed=424242, difficulty_mult=1.0)
+        lane_a = LaneGame(0, "human", track=shared)
+        lane_b = LaneGame(1, "human", track=shared)
+        lane_a.speed_timer = 4.0  # Ép làn A chạy nhanh hơn làn B
+        seen_a, seen_b = [], []
+        for _ in range(750):
+            lane_a.dino.invuln_timer = 1.0
+            lane_b.dino.invuln_timer = 1.0
+            prev_a, prev_b = len(lane_a.obstacles), len(lane_b.obstacles)
+            lane_a.update(dt=1 / 60)
+            lane_b.update(dt=1 / 60)
+            for o in lane_a.obstacles[prev_a:]:
+                seen_a.append((type(o).__name__, round(o.y, 1), getattr(o, "image_path", "")))
+            for o in lane_b.obstacles[prev_b:]:
+                seen_b.append((type(o).__name__, round(o.y, 1), getattr(o, "image_path", "")))
+        n_common = min(len(seen_a), len(seen_b))
+        self.assertGreaterEqual(n_common, 5)
+        self.assertEqual(seen_a[:n_common], seen_b[:n_common], "SharedTrack must stay 100% identical even with speed differences!")
+
+        # 3. Kiểm tra AI cúi hết đuôi chim không đứng dậy sớm & mức Easy đạt >= 400 điểm
+        from src.ai_inference import AIOpponent
+        track_ai = SharedTrack(seed=999, difficulty_mult=1.0)
+        ai_lane = LaneGame(1, "ai", dino_folder="ai_dino", track=track_ai)
+        opp_easy = AIOpponent(ai_type="neat", difficulty="easy")
+        for _ in range(9000):
+            if ai_lane.game_over:
+                break
+            act = opp_easy.predict(ai_lane.dino, ai_lane.obstacles, ai_lane.game_speed, ground_y=ai_lane.dino.ground_y, dt=1 / 60)
+            ai_lane.update(action=act, jump_held=False, dt=1 / 60)
+        self.assertGreaterEqual(ai_lane.score, 400, f"Easy AI must reach at least 400+ score (got {ai_lane.score})")
+
+        # 3. Pause Menu Quick Settings chỉnh âm lượng trực tiếp & Settings chung không còn độ khó
+        ui = UILayer()
+        s = get_settings()
+        old_vol = s.music_volume
+        ui.draw_pause_menu(self.screen, mouse_pos=(640, 360))
+        res = ui.hit_test_pause(ui.pause_setting_rects["music_plus"].center)
+        self.assertEqual(res, "setting_changed")
+        self.assertAlmostEqual(s.music_volume, min(1.0, round(old_vol + 0.1, 1)))
+
+        menu = Menu(self.screen)
+        setting_keys = [k for k, _ in menu._settings_rows()]
+        self.assertNotIn("difficulty", setting_keys)
+        self.assertNotIn("ai_difficulty", setting_keys)
 
 
 if __name__ == "__main__":

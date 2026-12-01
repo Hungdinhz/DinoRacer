@@ -29,6 +29,7 @@ from src.obstacle import (
     obstacle_conflicts_with_items,
 )
 from src.storage import get_profile, get_settings
+from src.track_generator import SharedTrack
 from src.touch_handler import TouchControlsOverlay
 from src.ui import UILayer, clear_game_cache as _clear_ui_cache
 from src.utils import GO_DANGER, GO_GREEN, GO_RED, PARTICLE_COLORS, get_cached_font, get_overlay_surface
@@ -238,29 +239,42 @@ class GameManager:
                 self.next_powerup_distance = random.uniform(gs.POWERUP_SPAWN_MIN_DIST, gs.POWERUP_SPAWN_MAX_DIST)
                 self.powerup_cooldown = gs.POWERUP_MIN_COOLDOWN_SEC
 
-    def try_sword_slash(self) -> bool:
-        """Kích hoạt chém kiếm (chỉ tốn lượt kiếm khi có kiếm; chém trúng phá hủy vật cản)."""
-        if self.game_over or self.game_won or self.paused or self.dino.sword_charges <= 0:
+    def _apply_active_sword_slash(self) -> bool:
+        """
+        Quét phá hủy mọi chướng ngại vật chạm vệt kiếm trong SUỐT thời gian hoạt ảnh chém đang chạy.
+        Sửa lỗi: còn hoạt ảnh kiếm trên màn hình mà cây lao vào vẫn chết.
+        """
+        slash_rect = self.dino.get_slash_rect()
+        if slash_rect is None:
             return False
-        self.dino.sword_charges -= 1
-        self.dino.start_sword_slash()
-        play_sound("sword_slash", volume=0.85)
-
-        dino_left = self.dino.x
-        dino_right = self.dino.x + self.dino.width
         destroyed = []
         for obs in self.obstacles:
-            if (obs.x + obs.width) > dino_left and (obs.x - dino_right) < gs.SWORD_HIT_RANGE:
+            obs_box = pygame.Rect(int(obs.x), int(obs.y), int(obs.width), int(obs.height))
+            if slash_rect.colliderect(obs_box):
                 destroyed.append(obs)
         if destroyed:
             for obs in destroyed:
-                self._spawn_burst(obs.x + obs.width * 0.5, obs.y + obs.height * 0.5, [(255, 220, 90), (255, 140, 50), (255, 255, 255)], count=14)
+                self._spawn_burst(
+                    obs.x + obs.width * 0.5,
+                    obs.y + obs.height * 0.5,
+                    [(255, 220, 90), (255, 140, 50), (255, 255, 255)],
+                    count=14,
+                )
                 self.obstacles.remove(obs)
                 self.obstacles_dodged += 1
                 self._add_score(2)
             self.shake_timer = 0.16
             return True
         return False
+
+    def try_sword_slash(self) -> bool:
+        """Kích hoạt chém kiếm (tốn 1 lượt kiếm và chém xuyên suốt toàn bộ hoạt ảnh)."""
+        if self.game_over or self.game_won or self.paused or self.dino.sword_charges <= 0:
+            return False
+        self.dino.sword_charges -= 1
+        self.dino.start_sword_slash()
+        play_sound("sword_slash", volume=0.85)
+        return self._apply_active_sword_slash()
 
     def _add_score(self, points: int) -> None:
         self.score += int(points)
@@ -470,6 +484,9 @@ class GameManager:
 
         self.ui.update(self.game_speed, dt=dt)
         self.check_items()
+
+        # Quét vệt kiếm đang hoạt động TRƯỚC khi kiểm tra va chạm -> đang vung kiếm không bị chết!
+        self._apply_active_sword_slash()
 
         # Kiểm tra chiến thắng chế độ Classic (>= 1500 điểm)
         if self.mode == "classic" and self.score >= gs.CLASSIC_WIN_SCORE:
@@ -725,15 +742,17 @@ class GameManager:
         return "menu"
 
     # ==================== PVE (PLAYER VS AI) ====================
-    async def run_pve_mode(self, ai_type: str = "hybrid") -> str:
-        """Thi đấu chia đôi màn hình Người chơi vs AI (dùng AIOpponent JSON thuần Python)."""
+    async def run_pve_mode(self, ai_type: str = "hybrid", same_obstacles: Optional[bool] = None) -> str:
+        """Thi đấu chia đôi màn hình Người chơi vs AI (hỗ trợ 2 làn giống nhau hoặc khác nhau)."""
         settings = get_settings()
         diff_mult = settings.get_difficulty_multiplier()
+        sync_same = (settings.lane_sync == "same") if same_obstacles is None else bool(same_obstacles)
         ai_label = f"{t('ai_label')} ({ai_type.upper()})"
 
         def _create_match():
-            p_lane = LaneGame(0, "human", label=t("player"), dino_folder=settings.skin_dino, collect_data=True, difficulty_mult=diff_mult)
-            a_lane = LaneGame(1, "ai", label=ai_label, dino_folder="ai_dino", collect_data=False, difficulty_mult=diff_mult)
+            shared = SharedTrack(difficulty_mult=diff_mult) if sync_same else None
+            p_lane = LaneGame(0, "human", label=t("player"), dino_folder=settings.skin_dino, collect_data=True, difficulty_mult=diff_mult, track=shared)
+            a_lane = LaneGame(1, "ai", label=ai_label, dino_folder="ai_dino", collect_data=False, difficulty_mult=diff_mult, track=shared)
             opp = AIOpponent(ai_type=ai_type, difficulty=settings.ai_difficulty)
             return p_lane, a_lane, opp
 
@@ -927,16 +946,18 @@ class GameManager:
             await asyncio.sleep(0)
 
     # ==================== PVP (2 PLAYERS LOCAL) ====================
-    async def run_pvp_mode(self) -> str:
-        """Thi đấu 2 người trên cùng máy: P1 (Space/↑/↓/T) vs P2 (W/S/F)."""
+    async def run_pvp_mode(self, same_obstacles: Optional[bool] = None) -> str:
+        """Thi đấu 2 người trên cùng máy: P1 (Space/↑/↓/T) vs P2 (W/S/F), hỗ trợ 2 làn giống/khác nhau."""
         settings = get_settings()
         diff_mult = settings.get_difficulty_multiplier()
+        sync_same = (settings.lane_sync == "same") if same_obstacles is None else bool(same_obstacles)
         p1_skin = settings.skin_dino
         p2_skin = "dino2" if p1_skin != "dino2" else "dino3"
 
         def _create_pvp():
-            l1 = LaneGame(0, "human", label=f"{t('player_1')} (↑/↓/T)", dino_folder=p1_skin, difficulty_mult=diff_mult)
-            l2 = LaneGame(1, "human", label=f"{t('player_2')} (W/S/F)", dino_folder=p2_skin, difficulty_mult=diff_mult)
+            shared = SharedTrack(difficulty_mult=diff_mult) if sync_same else None
+            l1 = LaneGame(0, "human", label=f"{t('player_1')} (↑/↓/T)", dino_folder=p1_skin, difficulty_mult=diff_mult, track=shared)
+            l2 = LaneGame(1, "human", label=f"{t('player_2')} (W/S/F)", dino_folder=p2_skin, difficulty_mult=diff_mult, track=shared)
             return l1, l2
 
         lane1, lane2 = _create_pvp()

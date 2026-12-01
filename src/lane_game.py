@@ -24,6 +24,7 @@ from src.obstacle import (
     obstacle_conflicts_with_items,
 )
 from src.storage import get_settings
+from src.track_generator import SharedTrack, instantiate_items, instantiate_obstacle
 from src.ui import UILayer
 from src.utils import get_cached_font, get_overlay_surface
 
@@ -43,12 +44,16 @@ class LaneGame:
         dino_folder: Optional[str] = None,
         collect_data: bool = False,
         difficulty_mult: float = 1.0,
+        seed: Optional[int] = None,
+        track: Optional[SharedTrack] = None,
     ) -> None:
         self.lane_index = lane_index
         self.player_type = player_type
         self.label = label or (t("player") if player_type == "human" else t("ai_label"))
         self.collect_data = collect_data
         self.difficulty_mult = difficulty_mult
+        self.seed = seed
+        self._external_track = track
 
         if dino_folder is None:
             dino_folder = get_settings().skin_dino if player_type == "human" else "ai_dino"
@@ -60,9 +65,22 @@ class LaneGame:
         self.font_score = get_cached_font("vn", 22, bold=True)
         self.font_over = get_cached_font("vn", 34, bold=True)
 
-        self.reset()
+        self.reset(seed=seed, track=track)
 
-    def reset(self) -> None:
+    def reset(self, seed: Optional[int] = None, track: Optional[SharedTrack] = None) -> None:
+        if seed is not None:
+            self.seed = seed
+        if track is not None:
+            self._external_track = track
+        self.track: SharedTrack = (
+            self._external_track
+            if self._external_track is not None
+            else SharedTrack(seed=self.seed, difficulty_mult=self.difficulty_mult)
+        )
+        self.distance_traveled: float = 0.0
+        self._next_obs_idx: int = 0
+        self._next_item_idx: int = 0
+
         self.dino = Dino(x=gs.DINO_X, folder=self.dino_folder, ground_y=GROUND_Y_LANE)
         self.obstacles: list = []
         self.items: list = []
@@ -71,15 +89,6 @@ class LaneGame:
         self.coins_earned: int = 0
         self.game_speed: float = gs.OBSTACLE_SPEED_MIN * self.difficulty_mult
         self.game_over: bool = False
-
-        # Tránh spawn chướng ngại vật ngay frame 1 (cho người chơi 0.8s khởi động)
-        self.next_spawn_distance: float = 520.0
-        self.last_obstacle_x: float = float(gs.SCREEN_WIDTH + 120)
-        self.last_coin_spawn_x: float = float(gs.SCREEN_WIDTH + 200)
-        self.next_coin_distance: float = random.uniform(gs.COIN_SPAWN_MIN_DIST, gs.COIN_SPAWN_MAX_DIST)
-        self.last_powerup_x: float = float(gs.SCREEN_WIDTH + 400)
-        self.next_powerup_distance: float = random.uniform(gs.POWERUP_SPAWN_MIN_DIST, gs.POWERUP_SPAWN_MAX_DIST)
-        self.powerup_cooldown: float = gs.POWERUP_MIN_COOLDOWN_SEC
 
         # Buff timers tính bằng giây
         self.shield_timer: float = 0.0
@@ -90,19 +99,15 @@ class LaneGame:
         self._sample_accum: float = 0.0
         self.ui.reset_scroll()
 
-    def try_sword_slash(self) -> bool:
-        """Chém kiếm phá hủy chướng ngại vật phía trước trong làn này."""
-        if self.game_over or self.dino.sword_charges <= 0:
+    def _apply_active_sword_slash(self) -> bool:
+        """Quét phá hủy mọi chướng ngại vật chạm vệt kiếm trong suốt toàn bộ hoạt ảnh chém."""
+        slash_rect = self.dino.get_slash_rect()
+        if slash_rect is None:
             return False
-        self.dino.sword_charges -= 1
-        self.dino.start_sword_slash()
-        play_sound("sword_slash", volume=0.8)
-
-        dino_left = self.dino.x
-        dino_right = self.dino.x + self.dino.width
         destroyed = []
         for obs in self.obstacles:
-            if (obs.x + obs.width) > dino_left and (obs.x - dino_right) < gs.SWORD_HIT_RANGE:
+            obs_box = pygame.Rect(int(obs.x), int(obs.y), int(obs.width), int(obs.height))
+            if slash_rect.colliderect(obs_box):
                 destroyed.append(obs)
         if destroyed:
             for obs in destroyed:
@@ -113,60 +118,38 @@ class LaneGame:
             return True
         return False
 
-    def _spawn_obstacle(self) -> None:
-        rightmost_obs = max(self.obstacles, key=lambda o: o.x, default=None)
-        rightmost_x = rightmost_obs.x if rightmost_obs is not None else self.last_obstacle_x
-        if rightmost_x > gs.SCREEN_WIDTH - self.next_spawn_distance:
-            return
+    def try_sword_slash(self) -> bool:
+        """Chém kiếm phá hủy chướng ngại vật phía trước trong làn này."""
+        if self.game_over or self.dino.sword_charges <= 0:
+            return False
+        self.dino.sword_charges -= 1
+        self.dino.start_sword_slash()
+        play_sound("sword_slash", volume=0.8)
+        return self._apply_active_sword_slash()
 
-        obs = create_obstacle(gs.SCREEN_WIDTH + 50, self.game_speed, ground_y=GROUND_Y_LANE)
-        # Kiểm tra 2 chiều: không cho cây/chim sinh đè lên chuỗi xu hoặc vật phẩm đã tồn tại
-        if obstacle_conflicts_with_items(obs.x, obs.y, obs.width, obs.height, self.items):
-            return
+    def _spawn_from_track(self) -> None:
+        """Sinh chướng ngại vật & vật phẩm trực tiếp từ SharedTrack theo đúng quãng đường đã chạy."""
+        spawn_horizon = self.distance_traveled + gs.SCREEN_WIDTH + 140.0
+        self.track.ensure_generated_to(spawn_horizon + gs.SCREEN_WIDTH)
 
-        self.obstacles.append(obs)
-        self.last_obstacle_x = obs.x
-        min_gap, max_gap = compute_safe_obstacle_gap(self.game_speed, prev_was_bird=isinstance(obs, Bird))
-        self.next_spawn_distance = random.uniform(min_gap, max_gap)
+        while self._next_obs_idx < len(self.track.obstacles):
+            bp = self.track.obstacles[self._next_obs_idx]
+            if bp.world_x > spawn_horizon:
+                break
+            screen_x = bp.world_x - self.distance_traveled
+            obs = instantiate_obstacle(
+                bp, screen_x, self.game_speed, ground_y=GROUND_Y_LANE, silent=(self.player_type == "ai")
+            )
+            self.obstacles.append(obs)
+            self._next_obs_idx += 1
 
-    def _spawn_item(self) -> None:
-        # 1. Sinh chuỗi 3-5 Xu (hàng ngang hoặc vòng cung nhảy), kiểm tra TOÀN BỘ chuỗi tránh cây/chim
-        if self.last_coin_spawn_x <= gs.SCREEN_WIDTH - self.next_coin_distance:
-            spawn_x = float(gs.SCREEN_WIDTH + 70)
-            count = random.randint(gs.COIN_CHAIN_MIN, gs.COIN_CHAIN_MAX)
-            arc_mode = random.random() < 0.45
-            candidates = []
-            all_clear = True
-            for i in range(count):
-                cx = spawn_x + i * gs.COIN_CHAIN_SPACING
-                if arc_mode and count > 1:
-                    t_norm = i / (count - 1)
-                    y_off = 4.0 * t_norm * (1.0 - t_norm) * 78.0
-                else:
-                    y_off = 0.0
-                c = Coin(cx, self.game_speed, ground_y=GROUND_Y_LANE, y_offset=y_off)
-                if item_rect_conflicts_with_obstacles(c.get_rect(), self.obstacles, pad_x=64, pad_y=32):
-                    all_clear = False
-                    break
-                candidates.append(c)
-
-            if all_clear and candidates:
-                self.items.extend(candidates)
-                self.last_coin_spawn_x = spawn_x + count * gs.COIN_CHAIN_SPACING
-                self.next_coin_distance = random.uniform(gs.COIN_SPAWN_MIN_DIST, gs.COIN_SPAWN_MAX_DIST)
-
-        # 2. Sinh Power-up hiếm hơn nhiều (cooldown tối thiểu 7s + không đè cây/chim/xu)
-        if self.powerup_cooldown <= 0.0 and self.last_powerup_x <= gs.SCREEN_WIDTH - self.next_powerup_distance:
-            spawn_x = float(gs.SCREEN_WIDTH + 90)
-            cls = random.choice([Shield, SpeedItem, X2Item, SwordItem])
-            candidate = cls(spawn_x, self.game_speed, ground_y=GROUND_Y_LANE)
-            obs_conflict = item_rect_conflicts_with_obstacles(candidate.get_rect(), self.obstacles, pad_x=75, pad_y=36)
-            item_conflict = any(candidate.get_rect().inflate(80, 40).colliderect(it.get_rect()) for it in self.items)
-            if not obs_conflict and not item_conflict:
-                self.items.append(candidate)
-                self.last_powerup_x = spawn_x
-                self.next_powerup_distance = random.uniform(gs.POWERUP_SPAWN_MIN_DIST, gs.POWERUP_SPAWN_MAX_DIST)
-                self.powerup_cooldown = gs.POWERUP_MIN_COOLDOWN_SEC
+        while self._next_item_idx < len(self.track.items):
+            bp = self.track.items[self._next_item_idx]
+            if bp.world_x > spawn_horizon:
+                break
+            screen_x = bp.world_x - self.distance_traveled
+            self.items.extend(instantiate_items(bp, screen_x, self.game_speed, ground_y=GROUND_Y_LANE))
+            self._next_item_idx += 1
 
     def _check_collision(self) -> bool:
         if self.dino.invuln_timer > 0.0:
@@ -232,18 +215,16 @@ class LaneGame:
         if self.game_over:
             return
 
-        # Xử lý action từ AI (KHÔNG gọi jump_release() ngay lập tức vì sẽ cắt vel_y từ -17.2 xuống -7.0!)
+        # Xử lý action từ AI: giữ lực nhảy đầy đủ -17.2 VÀ hỗ trợ fast-fall khi AI cúi giữa không trung!
         if action is not None:
             j = action[0] if len(action) > 0 else 0
             d = action[1] if len(action) > 1 else 0
             if j > 0.5:
                 if self.dino.jump():
-                    self.dino._jump_held = False  # Giữ nguyên lực nhảy đầy đủ -17.2 với trọng lực chuẩn
-            self.dino.set_duck(d > 0.5)
+                    self.dino._jump_held = False
+            self.dino.duck(d > 0.5)
 
-        # Cập nhật buff timers & powerup cooldown
-        if self.powerup_cooldown > 0.0:
-            self.powerup_cooldown = max(0.0, self.powerup_cooldown - dt)
+        # Cập nhật buff timers
         if self.shield_timer > 0.0:
             self.shield_timer = max(0.0, self.shield_timer - dt)
             if self.shield_timer <= 0.0:
@@ -278,13 +259,10 @@ class LaneGame:
                     score=self.score,
                 )
 
-        # Cập nhật chướng ngại vật & vật phẩm
+        # Tiến quãng đường & sinh vật cản/vật phẩm chuẩn xác từ SharedTrack
         step = dt * gs.REF_FPS
-        self.last_obstacle_x -= self.game_speed * step
-        self.last_coin_spawn_x -= self.game_speed * step
-        self.last_powerup_x -= self.game_speed * step
-        self._spawn_obstacle()
-        self._spawn_item()
+        self.distance_traveled += self.game_speed * step
+        self._spawn_from_track()
 
         for obs in self.obstacles:
             obs.speed = self.game_speed
@@ -303,6 +281,8 @@ class LaneGame:
 
         self.ui.update(self.game_speed, dt=dt)
         self._check_items()
+        # Quét lưỡi kiếm đang hoạt động TRƯỚC khi kiểm tra va chạm -> đang chém không bao giờ bị cây đâm chết!
+        self._apply_active_sword_slash()
         self._check_collision()
 
     def flush_collected_data(self) -> int:
@@ -324,11 +304,12 @@ class LaneGame:
             obs.draw(self.surface)
         self.dino.draw(self.surface)
 
-        # Nhãn làn (trên trái) & điểm (trên phải) — không bị HUD buff đè
+        # Nhãn làn tự co giãn theo độ rộng chữ (không bao giờ bị tràn như ảnh 3)
         badge_col = (40, 145, 225) if self.player_type == "human" else (215, 85, 60)
-        pygame.draw.rect(self.surface, badge_col, (12, 10, 195, 30), border_radius=8)
         lbl = self.font_label.render(self.label, True, (255, 255, 255))
-        self.surface.blit(lbl, (22, 12))
+        pill_w = max(195, lbl.get_width() + 24)
+        pygame.draw.rect(self.surface, badge_col, (12, 10, pill_w, 30), border_radius=8)
+        self.surface.blit(lbl, (24, 12))
 
         score_bg = get_overlay_surface(185, 32, (14, 18, 34, 180))
         self.surface.blit(score_bg, (gs.SCREEN_WIDTH - 270, 10))

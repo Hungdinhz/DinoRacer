@@ -118,10 +118,22 @@ class UILayer:
         # Nút bấm trên Pause & Game Over overlays (tọa độ virtual 1280x720)
         cx = self.width // 2
         cy = self.height // 2
+        # Pause modal mở rộng chứa phần Quick Settings (âm lượng Nhạc/SFX, Cảm ứng, Fullscreen) + 3 nút hành động
+        self.pause_card = pygame.Rect(cx - 280, cy - 260, 560, 520)
+        self.pause_setting_rects = {
+            "music_toggle": pygame.Rect(cx + 15, cy - 146, 86, 32),
+            "music_minus": pygame.Rect(cx + 112, cy - 146, 34, 32),
+            "music_plus": pygame.Rect(cx + 216, cy - 146, 34, 32),
+            "sfx_toggle": pygame.Rect(cx + 15, cy - 100, 86, 32),
+            "sfx_minus": pygame.Rect(cx + 112, cy - 100, 34, 32),
+            "sfx_plus": pygame.Rect(cx + 216, cy - 100, 34, 32),
+            "touch_cycle": pygame.Rect(cx + 15, cy - 54, 235, 32),
+            "fullscreen_toggle": pygame.Rect(cx + 15, cy - 8, 235, 32),
+        }
         self.pause_buttons = {
-            "resume": pygame.Rect(cx - 140, cy - 35, 280, 52),
-            "restart": pygame.Rect(cx - 140, cy + 32, 280, 52),
-            "menu": pygame.Rect(cx - 140, cy + 99, 280, 52),
+            "resume": pygame.Rect(cx - 170, cy + 52, 340, 50),
+            "restart": pygame.Rect(cx - 170, cy + 114, 340, 50),
+            "menu": pygame.Rect(cx - 170, cy + 176, 340, 50),
         }
         self.gameover_buttons = {
             "restart": pygame.Rect(cx - 210, cy + 125, 195, 54),
@@ -380,15 +392,72 @@ class UILayer:
         screen.blit(bt, bt.get_rect(center=btn.center))
 
     def draw_pause_menu(self, screen: pygame.Surface, mouse_pos: Optional[Tuple[int, int]] = None) -> None:
-        """Màn hình Tạm Dừng độ tương phản cao, hỗ trợ cả chuột/chạm và bàn phím."""
-        screen.blit(get_overlay_surface(self.width, self.height, (10, 12, 24, 185)), (0, 0))
-        card = pygame.Rect(self.width // 2 - 210, self.height // 2 - 145, 420, 330)
-        pygame.draw.rect(screen, (26, 32, 54), card, border_radius=18)
+        """Màn hình Tạm Dừng chuẩn thực tế: có Quick Settings chỉnh Nhạc/SFX/Cảm ứng/Fullscreen ngay trong trận."""
+        from src.display_manager import get_display_manager
+        from src.paths import is_web
+        from src.storage import get_settings
+
+        s = get_settings()
+        dm = get_display_manager()
+
+        screen.blit(get_overlay_surface(self.width, self.height, (10, 12, 24, 190)), (0, 0))
+        card = self.pause_card
+        pygame.draw.rect(screen, (24, 30, 52), card, border_radius=18)
         pygame.draw.rect(screen, (255, 215, 70), card, 3, border_radius=18)
 
-        title = self.font_large.render(t("paused"), True, (255, 220, 90))
-        screen.blit(title, title.get_rect(center=(card.centerx, card.y + 58)))
+        title = self.font_medium.render(t("paused"), True, (255, 220, 90))
+        screen.blit(title, title.get_rect(center=(card.centerx, card.y + 38)))
 
+        # Khung Cài đặt nhanh
+        qs_box = pygame.Rect(card.x + 26, card.y + 68, card.width - 52, 218)
+        pygame.draw.rect(screen, (32, 40, 68), qs_box, border_radius=12)
+        pygame.draw.rect(screen, (90, 108, 155), qs_box, 1, border_radius=12)
+        qs_lbl = self.font_tiny.render(t("quick_settings"), True, (175, 195, 235))
+        screen.blit(qs_lbl, (qs_box.x + 14, qs_box.y + 8))
+
+        def _draw_mini_btn(rect: pygame.Rect, text: str, active: bool = False, color=(55, 70, 110)) -> None:
+            hov = mouse_pos is not None and rect.collidepoint(mouse_pos)
+            base = (45, 155, 95) if active else color
+            fill = tuple(min(255, c + 28) for c in base) if hov else base
+            pygame.draw.rect(screen, fill, rect, border_radius=7)
+            pygame.draw.rect(screen, (235, 240, 255) if hov else (130, 145, 185), rect, 1, border_radius=7)
+            ts = self.font_tiny.render(text, True, (255, 255, 255))
+            screen.blit(ts, ts.get_rect(center=rect.center))
+
+        # Hàng 1: Nhạc nền + âm lượng
+        r_mt = self.pause_setting_rects["music_toggle"]
+        r_mm = self.pause_setting_rects["music_minus"]
+        r_mp = self.pause_setting_rects["music_plus"]
+        screen.blit(self.font_small.render(t("set_music"), True, (235, 240, 255)), (qs_box.x + 16, r_mt.y + 4))
+        _draw_mini_btn(r_mt, t("on") if s.music_enabled else t("off"), active=s.music_enabled, color=(135, 55, 65))
+        _draw_mini_btn(r_mm, "-")
+        vol_m = self.font_tiny.render(f"{int(round(s.music_volume * 100))}%", True, (255, 225, 110))
+        screen.blit(vol_m, vol_m.get_rect(center=((r_mm.right + r_mp.left) // 2, r_mt.centery)))
+        _draw_mini_btn(r_mp, "+")
+
+        # Hàng 2: SFX + âm lượng
+        r_st = self.pause_setting_rects["sfx_toggle"]
+        r_sm = self.pause_setting_rects["sfx_minus"]
+        r_sp = self.pause_setting_rects["sfx_plus"]
+        screen.blit(self.font_small.render(t("set_sfx"), True, (235, 240, 255)), (qs_box.x + 16, r_st.y + 4))
+        _draw_mini_btn(r_st, t("on") if s.sound_enabled else t("off"), active=s.sound_enabled, color=(135, 55, 65))
+        _draw_mini_btn(r_sm, "-")
+        vol_s = self.font_tiny.render(f"{int(round(s.sfx_volume * 100))}%", True, (255, 225, 110))
+        screen.blit(vol_s, vol_s.get_rect(center=((r_sm.right + r_sp.left) // 2, r_st.centery)))
+        _draw_mini_btn(r_sp, "+")
+
+        # Hàng 3: Nút cảm ứng
+        r_tc = self.pause_setting_rects["touch_cycle"]
+        screen.blit(self.font_small.render(t("set_touch"), True, (235, 240, 255)), (qs_box.x + 16, r_tc.y + 4))
+        _draw_mini_btn(r_tc, t(s.touch_controls), active=(s.touch_controls == "on"))
+
+        # Hàng 4: Toàn màn hình (PC)
+        if not is_web():
+            r_fs = self.pause_setting_rects["fullscreen_toggle"]
+            screen.blit(self.font_small.render(t("set_fullscreen"), True, (235, 240, 255)), (qs_box.x + 16, r_fs.y + 4))
+            _draw_mini_btn(r_fs, t("on") if dm.is_fullscreen else t("off"), active=dm.is_fullscreen)
+
+        # 3 nút hành động chính
         labels = [
             ("resume", t("resume"), (45, 165, 95)),
             ("restart", t("restart"), (55, 130, 210)),
@@ -404,6 +473,58 @@ class UILayer:
             screen.blit(txt, txt.get_rect(center=rect.center))
 
     def hit_test_pause(self, pos: Tuple[int, int]) -> Optional[str]:
+        """Xử lý cả nút Quick Settings (áp dụng tức thì) lẫn nút Resume/Restart/Menu."""
+        from src.assets_loader import play_sound, update_music_volume
+        from src.display_manager import get_display_manager
+        from src.paths import is_web
+        from src.storage import get_settings
+
+        s = get_settings()
+        r = self.pause_setting_rects
+        if r["music_toggle"].collidepoint(pos):
+            s.music_enabled = not s.music_enabled
+            s.save()
+            update_music_volume()
+            play_sound("menu_click", volume=0.6)
+            return "setting_changed"
+        if r["music_minus"].collidepoint(pos):
+            s.music_volume = round(max(0.0, s.music_volume - 0.1), 1)
+            s.save()
+            update_music_volume()
+            play_sound("menu_click", volume=0.6)
+            return "setting_changed"
+        if r["music_plus"].collidepoint(pos):
+            s.music_volume = round(min(1.0, s.music_volume + 0.1), 1)
+            s.save()
+            update_music_volume()
+            play_sound("menu_click", volume=0.6)
+            return "setting_changed"
+        if r["sfx_toggle"].collidepoint(pos):
+            s.sound_enabled = not s.sound_enabled
+            s.save()
+            play_sound("menu_click", volume=0.6)
+            return "setting_changed"
+        if r["sfx_minus"].collidepoint(pos):
+            s.sfx_volume = round(max(0.0, s.sfx_volume - 0.1), 1)
+            s.save()
+            play_sound("menu_click", volume=0.7)
+            return "setting_changed"
+        if r["sfx_plus"].collidepoint(pos):
+            s.sfx_volume = round(min(1.0, s.sfx_volume + 0.1), 1)
+            s.save()
+            play_sound("menu_click", volume=0.7)
+            return "setting_changed"
+        if r["touch_cycle"].collidepoint(pos):
+            opts = ["auto", "on", "off"]
+            s.touch_controls = opts[(opts.index(s.touch_controls) + 1) % len(opts)]
+            s.save()
+            play_sound("menu_click", volume=0.6)
+            return "setting_changed"
+        if not is_web() and r["fullscreen_toggle"].collidepoint(pos):
+            get_display_manager().toggle_fullscreen()
+            play_sound("menu_click", volume=0.6)
+            return "setting_changed"
+
         for key, rect in self.pause_buttons.items():
             if rect.collidepoint(pos):
                 return key
@@ -431,8 +552,12 @@ class UILayer:
         screen.blit(t_surf, t_surf.get_rect(center=(card.centerx, card.y + 48)))
 
         if is_new_record and score > 0:
-            badge = self.font_small.render(f"★ {t('new_record')} ★", True, GO_RED)
-            screen.blit(badge, badge.get_rect(center=(card.centerx, card.y + 88)))
+            # Không dùng ký tự ★ Unicode gây ô vuông trên font_vn.ttf — dùng khung huy hiệu vàng sạch đẹp
+            badge = self.font_small.render(f"-- {t('new_record')} --", True, GO_RED)
+            br = badge.get_rect(center=(card.centerx, card.y + 88))
+            pygame.draw.rect(screen, (60, 48, 18), br.inflate(24, 10), border_radius=10)
+            pygame.draw.rect(screen, GO_RED, br.inflate(24, 10), 2, border_radius=10)
+            screen.blit(badge, br)
 
         rows = stats_rows or [
             (t("score"), str(int(score))),

@@ -27,6 +27,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "language": "vi",
     "fullscreen": False,
     "touch_controls": "auto",  # 'auto' | 'on' | 'off'
+    "lane_sync": "same",       # 'same' (công bằng) | 'different' (ngẫu nhiên)
     "tutorial_seen": False,
 }
 
@@ -212,6 +213,16 @@ class GameSettingsStore:
     def touch_controls(self, val: str) -> None:
         if val in ("auto", "on", "off"):
             self._data["touch_controls"] = val
+
+    @property
+    def lane_sync(self) -> str:
+        val = self._data.get("lane_sync", "same")
+        return val if val in ("same", "different") else "same"
+
+    @lane_sync.setter
+    def lane_sync(self, val: str) -> None:
+        if val in ("same", "different"):
+            self._data["lane_sync"] = val
 
     @property
     def tutorial_seen(self) -> bool:

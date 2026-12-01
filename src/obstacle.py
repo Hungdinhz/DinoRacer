@@ -119,14 +119,15 @@ class Cactus(Obstacle):
     """Chướng ngại vật dưới đất (cây, đá, bụi liễu) có viền sáng + bóng mặt đất."""
     __slots__ = ("is_large", "image_path")
 
-    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, scale_factor: float = 1.45) -> None:
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, scale_factor: float = 1.45, rng=None) -> None:
         super().__init__(x, speed, ground_y=ground_y)
-        self.is_large = random.choice([True, False])
+        r = rng if rng is not None else random
+        self.is_large = r.choice([True, False])
         base_h = gs.CACTUS_HEIGHT_LARGE if self.is_large else gs.CACTUS_HEIGHT_SMALL
         self.width = int(gs.CACTUS_WIDTH * scale_factor)
         self.height = int(base_h * scale_factor)
         self.y = float(ground_y - self.height)
-        self.image_path = random.choice(_OBSTACLE_SPRITES)
+        self.image_path = r.choice(_OBSTACLE_SPRITES)
 
     def get_rect(self) -> pygame.Rect:
         rect = pygame.Rect(int(self.x), int(self.y), self.width, self.height)
@@ -159,11 +160,12 @@ class Bird(Obstacle):
     """
     __slots__ = ("anim_frame", "anim_timer", "_sound_played", "_silent")
 
-    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, scale_factor: float = 1.75, silent: bool = False) -> None:
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, scale_factor: float = 1.75, silent: bool = False, rng=None) -> None:
         super().__init__(x, speed, ground_y=ground_y)
+        r = rng if rng is not None else random
         self.width = int(gs.BIRD_WIDTH * scale_factor)
         self.height = int(gs.BIRD_HEIGHT * scale_factor)
-        self.y = float(random.choice([ground_y - 140, ground_y - 106]))
+        self.y = float(r.choice([ground_y - 140, ground_y - 106]))
         self.anim_frame = 0
         self.anim_timer = 0.0
         self._silent = silent
@@ -215,10 +217,11 @@ class Bird(Obstacle):
             pygame.draw.ellipse(screen, gs.BIRD_COLOR, (int(self.x), int(self.y), self.width, self.height))
 
 
-def create_obstacle(x: float, speed: float, ground_y: int = gs.GROUND_Y, silent: bool = False) -> Obstacle:
-    if random.random() < 0.7:
-        return Cactus(x, speed, ground_y=ground_y)
-    return Bird(x, speed, ground_y=ground_y, silent=silent)
+def create_obstacle(x: float, speed: float, ground_y: int = gs.GROUND_Y, silent: bool = False, rng=None) -> Obstacle:
+    r = rng if rng is not None else random
+    if r.random() < 0.7:
+        return Cactus(x, speed, ground_y=ground_y, rng=r)
+    return Bird(x, speed, ground_y=ground_y, silent=silent, rng=r)
 
 
 def compute_safe_obstacle_gap(game_speed: float, prev_was_bird: bool = False) -> tuple[float, float]:

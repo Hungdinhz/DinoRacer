@@ -42,6 +42,7 @@ class Menu:
     STATE_MAIN = "main"
     STATE_SOLO = "solo"
     STATE_AI_SELECT = "ai_select"
+    STATE_PVP_SETUP = "pvp_setup"
     STATE_SHOP = "shop"
     STATE_ACHIEVEMENTS = "achievements"
     STATE_STATS = "stats"
@@ -62,6 +63,7 @@ class Menu:
 
         self.state = self.STATE_MAIN
         self.selected = 0
+        self.selected_ai_type = "hybrid"
         self.ach_page = 0
         self.status_msg = ""
         self.status_timer = 0.0
@@ -87,6 +89,7 @@ class Menu:
 
         self._button_rects: list[pygame.Rect] = []
         self._shop_rects: list[pygame.Rect] = []
+        self._option_pills: list[tuple[pygame.Rect, str, str]] = []
 
     def _main_entries(self) -> list[tuple[str, str]]:
         items = [
@@ -123,14 +126,13 @@ class Menu:
         ]
 
     def _settings_rows(self) -> list[tuple[str, str]]:
+        """Cài đặt hệ thống (âm thanh, hiển thị, ngôn ngữ, cảm ứng) — độ khó đã chuyển ra màn hình chế độ chơi."""
         s = get_settings()
         rows = [
             ("music_enabled", f"{t('set_music')}: {t('on') if s.music_enabled else t('off')}"),
             ("music_volume", f"{t('set_music_vol')}: {int(round(s.music_volume * 100))}%"),
             ("sound_enabled", f"{t('set_sfx')}: {t('on') if s.sound_enabled else t('off')}"),
             ("sfx_volume", f"{t('set_sfx_vol')}: {int(round(s.sfx_volume * 100))}%"),
-            ("difficulty", f"{t('set_difficulty')}: {t('diff_' + s.difficulty)}"),
-            ("ai_difficulty", f"{t('set_ai_difficulty')}: {t('diff_' + s.ai_difficulty)}"),
             ("language", f"{t('set_language')}: {t('lang_' + s.language)}"),
             ("touch_controls", f"{t('set_touch')}: {t(s.touch_controls)}"),
         ]
@@ -179,6 +181,64 @@ class Menu:
         self.selected = 0
         self._hover_scales.clear()
         self._button_rects = []
+        self._option_pills = []
+
+    def _apply_pill_choice(self, group: str, value: str) -> None:
+        s = get_settings()
+        if group == "difficulty":
+            s.difficulty = value
+            s.save()
+        elif group == "ai_difficulty":
+            s.ai_difficulty = value
+            s.save()
+        elif group == "lane_sync":
+            s.lane_sync = value
+            s.save()
+        elif group == "ai_type":
+            self.selected_ai_type = value
+        play_sound("menu_click", volume=0.65)
+
+    def _draw_pill_row(
+        self,
+        label: str,
+        group: str,
+        options: list[tuple[str, str]],
+        active_val: str,
+        y: int,
+        mouse_pos: tuple[int, int],
+        card_x: int = 210,
+        card_w: int = 860,
+    ) -> None:
+        """Vẽ hàng nút chọn dạng pill trực quan (độ khó, loại AI, 2 làn giống/khác nhau)."""
+        row_rect = pygame.Rect(card_x, y, card_w, 56)
+        pygame.draw.rect(self.screen, (28, 36, 62), row_rect, border_radius=12)
+        pygame.draw.rect(self.screen, (88, 105, 150), row_rect, 1, border_radius=12)
+
+        lbl = self.font_small.render(label, True, (220, 230, 250))
+        self.screen.blit(lbl, (row_rect.x + 20, row_rect.centery - lbl.get_height() // 2))
+
+        right_area_x = row_rect.x + 255
+        right_area_w = row_rect.right - right_area_x - 16
+        gap = 10
+        pill_w = (right_area_w - gap * (len(options) - 1)) // len(options)
+        for i, (val, text) in enumerate(options):
+            pr = pygame.Rect(right_area_x + i * (pill_w + gap), row_rect.y + 9, pill_w, 38)
+            self._option_pills.append((pr, group, val))
+            is_active = val == active_val
+            hov = pr.collidepoint(mouse_pos)
+            if is_active:
+                fill = (55, 170, 105)
+                border = (255, 225, 95)
+            elif hov:
+                fill = (60, 76, 122)
+                border = (195, 210, 245)
+            else:
+                fill = (38, 48, 80)
+                border = (100, 118, 165)
+            pygame.draw.rect(self.screen, fill, pr, border_radius=9)
+            pygame.draw.rect(self.screen, border, pr, 2 if is_active else 1, border_radius=9)
+            ts = self.font_tiny.render(text, True, (255, 255, 255))
+            self.screen.blit(ts, ts.get_rect(center=pr.center))
 
     def _show_toast(self, msg: str) -> None:
         self.status_msg = msg
@@ -301,29 +361,107 @@ class Menu:
         hint = self.font_tiny.render(t("menu_hint"), True, (235, 225, 210))
         self.screen.blit(hint, hint.get_rect(center=(gs.SCREEN_WIDTH // 2, gs.SCREEN_HEIGHT - 28)))
 
-    def _draw_solo(self) -> None:
+    def _draw_solo(self, mouse_pos: tuple[int, int]) -> None:
         title = self.font_sub.render(t("solo_title"), True, (255, 215, 80))
-        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 92)))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 82)))
+
+        # Thanh chọn độ khó trực tiếp ngay trên màn hình Chơi đơn
+        self._option_pills = []
+        s = get_settings()
+        self._draw_pill_row(
+            t("set_difficulty"),
+            "difficulty",
+            [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
+            s.difficulty,
+            y=124,
+            mouse_pos=mouse_pos,
+            card_x=gs.SCREEN_WIDTH // 2 - 340,
+            card_w=680,
+        )
+
         entries = self._solo_entries()
         self._button_rects = []
-        btn_w, btn_h = 620, 82
-        start_y = 175
+        btn_w, btn_h = 680, 82
+        start_y = 204
         for idx, (lk, dk, _) in enumerate(entries):
-            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 104, btn_w, btn_h)
+            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 102, btn_w, btn_h)
             self._button_rects.append(rect)
             self._draw_button(idx, rect, t(lk), idx == self.selected, sublabel=t(dk))
 
-    def _draw_ai_select(self) -> None:
+    def _draw_ai_select(self, mouse_pos: tuple[int, int]) -> None:
+        """Màn hình Thiết lập PVE: chọn Đối thủ AI, Độ khó AI, Độ khó tốc độ & 2 làn giống/khác nhau."""
         title = self.font_sub.render(t("select_ai_title"), True, (255, 215, 80))
-        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 98)))
-        entries = self._ai_select_entries()
-        self._button_rects = []
-        btn_w, btn_h = 480, 68
-        start_y = 195
-        for idx, (lk, _) in enumerate(entries):
-            rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 92, btn_w, btn_h)
-            self._button_rects.append(rect)
-            self._draw_button(idx, rect, t(lk), idx == self.selected)
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 84)))
+
+        s = get_settings()
+        self._option_pills = []
+        self._draw_pill_row(
+            t("ai_opponent_label"),
+            "ai_type",
+            [("neat", t("ai_neat")), ("supervised", t("ai_supervised")), ("hybrid", t("ai_hybrid"))],
+            self.selected_ai_type,
+            y=138,
+            mouse_pos=mouse_pos,
+        )
+        self._draw_pill_row(
+            t("set_ai_difficulty"),
+            "ai_difficulty",
+            [("easy", t("diff_easy")), ("medium", t("diff_medium")), ("hard", t("diff_hard"))],
+            s.ai_difficulty,
+            y=210,
+            mouse_pos=mouse_pos,
+        )
+        self._draw_pill_row(
+            t("set_difficulty"),
+            "difficulty",
+            [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
+            s.difficulty,
+            y=282,
+            mouse_pos=mouse_pos,
+        )
+        self._draw_pill_row(
+            t("lane_sync_label"),
+            "lane_sync",
+            [("same", t("lane_same")), ("different", t("lane_diff"))],
+            s.lane_sync,
+            y=354,
+            mouse_pos=mouse_pos,
+        )
+
+        start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 456, 440, 64)
+        self._button_rects = [start_rect]
+        self._draw_button(0, start_rect, t("start_match"), True, accent=(90, 235, 140))
+
+    def _draw_pvp_setup(self, mouse_pos: tuple[int, int]) -> None:
+        """Màn hình Thiết lập PVP 2 người: chọn Độ khó tốc độ & Chướng ngại vật 2 làn giống/khác nhau."""
+        title = self.font_sub.render(t("pvp_setup_title"), True, (255, 215, 80))
+        self.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 92)))
+
+        s = get_settings()
+        self._option_pills = []
+        self._draw_pill_row(
+            t("set_difficulty"),
+            "difficulty",
+            [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
+            s.difficulty,
+            y=170,
+            mouse_pos=mouse_pos,
+        )
+        self._draw_pill_row(
+            t("lane_sync_label"),
+            "lane_sync",
+            [("same", t("lane_same")), ("different", t("lane_diff"))],
+            s.lane_sync,
+            y=252,
+            mouse_pos=mouse_pos,
+        )
+
+        ctrl = self.font_small.render(t("info_pvp"), True, (150, 220, 255))
+        self.screen.blit(ctrl, ctrl.get_rect(center=(gs.SCREEN_WIDTH // 2, 360)))
+
+        start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 424, 440, 64)
+        self._button_rects = [start_rect]
+        self._draw_button(0, start_rect, t("start_match"), True, accent=(90, 235, 140))
 
     def _draw_ai_lab(self) -> None:
         title = self.font_sub.render(t("ai_lab_title"), True, (255, 215, 80))
@@ -552,7 +690,7 @@ class Menu:
                 elif act == "pve":
                     self._set_state(self.STATE_AI_SELECT)
                 elif act == "pvp":
-                    return "PVP(VS PLAYER)"
+                    self._set_state(self.STATE_PVP_SETUP)
                 elif act == "shop":
                     self._set_state(self.STATE_SHOP)
                 elif act == "achievements":
@@ -569,10 +707,11 @@ class Menu:
                 play_sound("menu_click", volume=0.7)
                 return entries[self.selected][2]
         elif self.state == self.STATE_AI_SELECT:
-            entries = self._ai_select_entries()
-            if 0 <= self.selected < len(entries):
-                play_sound("menu_click", volume=0.7)
-                return entries[self.selected][1]
+            play_sound("menu_click", volume=0.7)
+            return f"PVE:{self.selected_ai_type}"
+        elif self.state == self.STATE_PVP_SETUP:
+            play_sound("menu_click", volume=0.7)
+            return "PVP(VS PLAYER)"
         elif self.state == self.STATE_AI_LAB:
             entries = self._ai_lab_entries()
             if 0 <= self.selected < len(entries):
@@ -683,6 +822,9 @@ class Menu:
                         elif self.state == self.STATE_MAIN and event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
                             self.selected = (self.selected ^ 1) if (self.selected ^ 1) < n else self.selected
                             play_sound("menu_hover", volume=0.45)
+                        elif self.state == self.STATE_SOLO and event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
+                            delta = -1 if event.key in (pygame.K_LEFT, pygame.K_a) else 1
+                            self._adjust_setting("difficulty", delta)
                         elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
                             res = self._activate_current()
                             if res:
@@ -707,6 +849,15 @@ class Menu:
                     if self.state != self.STATE_MAIN and self.back_btn.collidepoint(click_pos):
                         play_sound("menu_click", volume=0.7)
                         self._set_state(self.STATE_MAIN)
+                        continue
+                    # Kiểm tra click vào các nút pill chọn độ khó / AI / 2 làn giống-khác nhau
+                    pill_hit = False
+                    for pr, group, val in self._option_pills:
+                        if pr.collidepoint(click_pos):
+                            self._apply_pill_choice(group, val)
+                            pill_hit = True
+                            break
+                    if pill_hit:
                         continue
                     if self.state == self.STATE_ACHIEVEMENTS:
                         if self.ach_prev_btn.collidepoint(click_pos):
@@ -736,9 +887,11 @@ class Menu:
             if self.state == self.STATE_MAIN:
                 self._draw_main(mouse_pos)
             elif self.state == self.STATE_SOLO:
-                self._draw_solo()
+                self._draw_solo(mouse_pos)
             elif self.state == self.STATE_AI_SELECT:
-                self._draw_ai_select()
+                self._draw_ai_select(mouse_pos)
+            elif self.state == self.STATE_PVP_SETUP:
+                self._draw_pvp_setup(mouse_pos)
             elif self.state == self.STATE_SHOP:
                 self._draw_shop(mouse_pos)
             elif self.state == self.STATE_ACHIEVEMENTS:

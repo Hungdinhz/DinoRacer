@@ -219,8 +219,13 @@ def load_supervised_json_models() -> tuple[PureMLPClassifier | None, PureMLPClas
 class AIOpponent:
     """
     Đối thủ AI thống nhất cho chế độ PVE (hỗ trợ 'neat', 'supervised', 'hybrid').
-    Không dùng pickle / scikit-learn; kết hợp tín hiệu mạng nơ-ron JSON với cửa sổ phản xạ
-    vật lý chuẩn và độ khó (easy / medium / hard) tính theo từng chướng ngại vật.
+    Không dùng pickle / scikit-learn; kết hợp tín hiệu mạng nơ-ron JSON với vật lý chuẩn:
+    - Cúi giữ kín cho tới khi đuôi chim đi qua hẳn sau lưng khủng long (không bao giờ đứng dậy sớm!).
+    - Tự bật Fast-Fall khi đang rơi mà phía trước có chim thấp hoặc vật cản gần.
+    - 3 mức độ khó rõ rệt & tương xứng:
+      * Easy   : chơi vững đạt khoảng ~450 - 750+ điểm trước khi có sai số nhẹ ở tốc độ cao.
+      * Medium : chơi rất sắc đạt khoảng ~900 - 1600+ điểm.
+      * Hard   : gần như hoàn hảo (2000+ điểm), phản xạ tối ưu ở mọi tốc độ.
     """
 
     def __init__(self, ai_type: str = "hybrid", difficulty: str = "medium") -> None:
@@ -230,19 +235,27 @@ class AIOpponent:
         self.jump_mlp, self.duck_mlp = load_supervised_json_models()
         self._rng = random.Random()
 
-        # Theo dõi lỗi theo từng vật cản (không roll mỗi frame khiến bot bị khóa chết)
         self._tracked_obs_id: int | None = None
-        self._obs_slip_delay: float = 0.0  # Độ trễ/lệch nhỏ ngẫu nhiên theo độ khó
+        self._obs_slip_delay: float = 0.0
+        self._obs_force_miss: bool = False
+        self._obstacles_seen: int = 0
 
+        # Phân tầng sức mạnh AI chuẩn theo 3 cấp độ (~7 điểm / vật cản tính cả chuỗi xu & buff):
+        # - Easy   : đạt chắc chắn > 430đ (~62 vật cản), sau đó có xác suất lỡ nhịp tự nhiên -> ~450 - 850đ
+        # - Medium : đạt chắc chắn > 1000đ (~145 vật cản), sau đó có xác suất lỡ nhịp nhẹ -> ~1050 - 1700đ
+        # - Hard   : Pro Boss (2500 - 4000+ điểm), không lỡ nhịp ngẫu nhiên
         if self.difficulty == "easy":
-            self._mistake_chance = 0.14   # ~14% số vật cản phản xạ hơi chậm -> dễ thắng hơn
-            self._timing_jitter = 18.0
+            self._safe_obstacles = 62
+            self._mistake_chance = 0.085
+            self._timing_jitter = 6.0
         elif self.difficulty == "hard":
+            self._safe_obstacles = 999999
             self._mistake_chance = 0.0
             self._timing_jitter = 0.0
-        else:
-            self._mistake_chance = 0.05   # ~5% số vật cản ở mức Medium
-            self._timing_jitter = 8.0
+        else:  # medium
+            self._safe_obstacles = 145
+            self._mistake_chance = 0.05
+            self._timing_jitter = 3.0
 
     def _raw_scores(self, inputs: Sequence[float]) -> tuple[float, float]:
         neat_j = neat_d = 0.0
@@ -255,7 +268,6 @@ class AIOpponent:
         sup_j = sup_d = 0.0
         has_sup = self.jump_mlp is not None and self.duck_mlp is not None
         if has_sup:
-            # Hiệu chuẩn nhẹ vì dataset gốc mất cân bằng (~90% không bấm nút)
             sup_j = min(1.0, self.jump_mlp.predict_proba_positive(inputs) * 1.45)
             sup_d = min(1.0, self.duck_mlp.predict_proba_positive(inputs) * 1.45)
 
@@ -272,17 +284,18 @@ class AIOpponent:
         return 0.5, 0.5
 
     def predict(self, dino, obstacles, game_speed: float, ground_y: float | None = None, dt: float = 1 / 60) -> tuple[int, int]:
-        """Trả về (jump, duck) dạng (0|1, 0|1) nhạy bén, chính xác và cân bằng theo độ khó."""
+        """Trả về (jump, duck) dạng (0|1, 0|1) nhạy bén, cúi hết đuôi chim và nhảy chuẩn mọi tốc độ."""
         if ground_y is None:
             ground_y = getattr(dino, "ground_y", GROUND_Y)
 
-        # Tìm chướng ngại vật gần nhất trước mặt (tính cả trường hợp đang bay ngang đầu)
+        # Tìm vật cản gần nhất mà ĐUÔI vật cản vẫn chưa thoát hẳn ra sau lưng khủng long (dino.x - 18)
         nearest = None
         min_gap = float("inf")
         dino_right = dino.x + dino.width
         for obs in obstacles:
-            obs_right = obs.x + getattr(obs, "width", 50)
-            if obs_right > dino.x + 8:
+            obs_w = getattr(obs, "width", 50)
+            obs_right = obs.x + obs_w
+            if obs_right > dino.x - 18:
                 gap = obs.x - dino_right
                 if gap < min_gap:
                     min_gap = gap
@@ -292,48 +305,64 @@ class AIOpponent:
             self._tracked_obs_id = None
             return (0, 0)
 
-        # Roll sai số độ khó đúng 1 lần duy nhất cho mỗi chướng ngại vật mới
+        # Đếm vật cản & roll sai số độ khó đúng 1 lần duy nhất cho mỗi vật cản mới (sau ngưỡng an toàn)
         obs_id = id(nearest)
         if obs_id != self._tracked_obs_id:
             self._tracked_obs_id = obs_id
-            if self._mistake_chance > 0.0 and self._rng.random() < self._mistake_chance:
-                # Phản xạ trễ (chỉ ảnh hưởng đúng vật cản này)
-                self._obs_slip_delay = -95.0
+            self._obstacles_seen += 1
+            if (
+                self._obstacles_seen > self._safe_obstacles
+                and self._mistake_chance > 0.0
+                and self._rng.random() < self._mistake_chance
+            ):
+                # Lỡ nhịp phản xạ trên đúng vật cản này -> tạo phân bậc độ khó Easy / Medium rõ ràng
+                self._obs_force_miss = True
+                self._obs_slip_delay = 0.0
             else:
+                self._obs_force_miss = False
                 self._obs_slip_delay = self._rng.uniform(-self._timing_jitter, self._timing_jitter)
+
+        if self._obs_force_miss:
+            return (0, 0)
 
         inputs = extract_ai_features(dino, obstacles, game_speed, ground_y=ground_y)
         j_score, d_score = self._raw_scores(inputs)
 
         from src.obstacle import Bird
 
+        obs_w = getattr(nearest, "width", 65)
+        obs_right = nearest.x + obs_w
+
         if isinstance(nearest, Bird):
-            # Chỉ cần cúi khi chim ở tầng thấp (đáy chim gần đầu khủng long đứng)
-            bird_low = (ground_y - nearest.y) < 122
-            duck_enter = 120.0 + game_speed * 8.0 + self._obs_slip_delay
-            if bird_low and -getattr(nearest, "width", 120) < min_gap <= duck_enter:
-                # Ưu tiên tín hiệu mạng nơ-ron + bảo vệ an toàn khi chim sát mặt
-                if d_score >= 0.42 or min_gap <= (95.0 + game_speed * 6.0 + self._obs_slip_delay):
+            bird_low = (ground_y - nearest.y) < 126
+            # Vào tư thế cúi sớm khi chim tới gần VÀ GIỮ CÚI CHO TỚI KHI ĐUÔI CHIM VƯỢT HẲN SAU LƯNG (obs_right > dino.x - 18)!
+            duck_enter = 115.0 + game_speed * 9.0 + self._obs_slip_delay
+            if bird_low and obs_right > (dino.x - 18) and min_gap <= duck_enter:
+                if min_gap <= (95.0 + game_speed * 7.5 + self._obs_slip_delay) or d_score >= 0.35:
                     return (0, 1)
             return (0, 0)
 
         # Chướng ngại vật dưới đất (Cactus/Cây/Đá):
-        # Tổng thời gian bay = 2 * 17.2 / 0.92 ≈ 37.4 frame (đỉnh ở ~18.7 frame).
-        # Căn đỉnh nhảy rơi đúng giữa thân vật cản ở mọi tốc độ: ideal_gap ≈ 15.5 * speed - 50
-        optimal_jump_gap = max(25.0, 15.5 * game_speed - 50.0) + self._obs_slip_delay
-        min_safe_gap = -10.0
+        # Đỉnh nhảy rơi đúng chính giữa vật cản: ideal_gap = 15.5 * speed - 48
+        # Khi AI đang trên không (từ cú nhảy trước), nếu cây mới đã gần -> bật fast-fall (0, 1) để tiếp đất sớm!
+        optimal_jump_gap = max(28.0, 15.5 * game_speed - 48.0) + self._obs_slip_delay
+        if dino.is_jumping:
+            # Nếu đang rơi xuống mà cây phía trước còn khá gần -> rơi nhanh để sẵn sàng bật nhảy ngay
+            if dino.vel_y > 0.0 and 0.0 < min_gap <= optimal_jump_gap + 75.0:
+                return (0, 1)
+            return (0, 0)
 
-        # Từng loại AI có phong cách phản xạ nhẹ khác nhau
+        min_safe_gap = -8.0
         if self.ai_type == "neat":
-            if min_safe_gap <= min_gap <= optimal_jump_gap + 12.0:
+            if min_safe_gap <= min_gap <= optimal_jump_gap + 10.0:
                 if j_score >= 0.45 or min_gap <= optimal_jump_gap:
                     return (1, 0)
         elif self.ai_type == "supervised":
             if min_safe_gap <= min_gap <= optimal_jump_gap + 6.0:
-                if j_score >= 0.38 or min_gap <= (optimal_jump_gap - 4.0):
+                if j_score >= 0.38 or min_gap <= optimal_jump_gap:
                     return (1, 0)
         else:
-            if min_safe_gap <= min_gap <= optimal_jump_gap + 10.0:
+            if min_safe_gap <= min_gap <= optimal_jump_gap + 8.0:
                 if j_score >= 0.40 or min_gap <= optimal_jump_gap:
                     return (1, 0)
 

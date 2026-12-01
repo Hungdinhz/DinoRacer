@@ -147,6 +147,17 @@ class Dino:
         self.slash_effect_frame = 0
         self.slash_effect_timer = 0.0
 
+    def get_slash_rect(self) -> Optional[pygame.Rect]:
+        """Trả về vùng sát thương thực tế của vệt chém kiếm trong suốt 7 frame hoạt ảnh."""
+        if not self.slash_effect_active:
+            return None
+        slash_x = int(self.x + self.width - (gs.SWORD_SLASH_WIDTH * 0.35) + gs.SWORD_SLASH_OFFSET_X)
+        slash_y = int(self.y + (self.height - gs.SWORD_SLASH_HEIGHT) * 0.5 + gs.SWORD_SLASH_OFFSET_Y)
+        if self.is_ducking:
+            slash_y += int(self.height * 0.15)
+        # Mở rộng nhẹ về phía Dino để vật cản sát ngay mặt Dino cũng bị chém vỡ
+        return pygame.Rect(int(self.x + 12), slash_y, (slash_x + gs.SWORD_SLASH_WIDTH) - int(self.x + 12) + 12, gs.SWORD_SLASH_HEIGHT + 16)
+
     def _update_slash_effect(self, dt: float) -> None:
         if not self.slash_effect_active:
             return
