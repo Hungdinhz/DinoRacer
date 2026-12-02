@@ -164,3 +164,41 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
         ad_res = monet.show_rewarded_ad("double_coins")
         self.assertTrue(ad_res.rewarded)
         self.assertTrue(ad_res.skipped_via_remove_ads)
+
+    def test_fair_falling_meteors_and_score_finish_line_gate(self) -> None:
+        from src.entities.boss import BossEntity
+        from src.entities.hazards import FallingHazard
+        from src.gameplay.story_session import StoryGameSession
+
+        # 1. Boss meteors & FallingHazards MUST always land far ahead of Dino (x >= 500), NEVER on Dino's head!
+        boss = BossEntity("chrono_rex")
+        meteors = boss._fire_pattern("meteor_rain", game_speed=8.0)
+        self.assertGreaterEqual(len(meteors), 2)
+        for m in meteors:
+            while not m.landed:
+                m.update(1 / 60)
+            self.assertGreaterEqual(m.x, 550.0, f"Boss meteor landed too close to Dino: x={m.x}")
+
+        fh = FallingHazard(1340.0, speed=8.0, variant="meteor")
+        while not fh.landed:
+            fh.update(1 / 60)
+        self.assertGreaterEqual(fh.x, 500.0, f"FallingHazard landed too close to Dino: x={fh.x}")
+
+        # 2. Story non-boss stage requires reaching target score -> spawns FinishLineGate -> crossing wins!
+        sess = StoryGameSession(self.screen, stage_id="1-1")
+        while sess.dialogue_phase != "none":
+            sess.advance_dialogue()
+        self.assertIsNone(sess.finish_gate)
+        sess.score = sess.stage.target_value
+        sess.update(dt=1 / 60)
+        self.assertIsNotNone(sess.finish_gate)
+        self.assertFalse(sess.game_won)
+        # Scroll gate until Dino crosses it
+        for _ in range(300):
+            sess.dino.invuln_timer = 1.0
+            sess.update(dt=1 / 60)
+            if sess.game_won:
+                break
+        self.assertTrue(sess.finish_gate.crossed)
+        self.assertTrue(sess.game_won)
+        sess.draw(mouse_pos=(640, 360))

@@ -25,11 +25,69 @@ from src.core.i18n import t
 from src.core.monetization import get_monetization
 from src.core.resources import play_music, play_sound
 from src.core.storage import get_profile, get_settings
+from src.core.utils import get_cached_font
 from src.entities.boss import BossEntity
 from src.entities.items import CounterOrbItem, HeartItem
 from src.entities.particles import FloatingText
 from src.entities.projectiles import BossProjectile, HeroProjectile
 from src.gameplay.solo_session import SoloGameSession
+
+
+class FinishLineGate:
+    """Cổng Về Đích kẻ ô cờ đua xuất hiện khi người chơi đạt đủ điểm mục tiêu của màn Cốt Truyện!"""
+    __slots__ = ("x", "ground_y", "width", "height", "crossed", "_anim")
+
+    def __init__(self, x: float, ground_y: int = gs.GROUND_Y) -> None:
+        self.x = float(x)
+        self.ground_y = int(ground_y)
+        self.width = 92
+        self.height = 230
+        self.crossed = False
+        self._anim = 0.0
+
+    def update(self, game_speed: float, dt: float) -> None:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        self._anim += dt
+        self.x -= game_speed * (dt * gs.REF_FPS)
+
+    def draw(self, screen: pygame.Surface) -> None:
+        x = int(self.x)
+        top_y = self.ground_y - self.height
+        # Hai cột cổng đỏ-vàng sắc nét
+        for px in (x, x + self.width - 14):
+            pygame.draw.rect(screen, (215, 45, 58), (px, top_y, 14, self.height))
+            pygame.draw.rect(screen, (255, 220, 75), (px, top_y, 14, self.height), 2)
+            # Đỉnh cờ vàng
+            pygame.draw.polygon(screen, (255, 215, 65), [(px + 7, top_y - 16), (px - 2, top_y), (px + 16, top_y)])
+            pygame.draw.polygon(screen, (30, 18, 12), [(px + 7, top_y - 16), (px - 2, top_y), (px + 16, top_y)], 2)
+
+        # Thanh ngang kẻ caro trắng-đen kiểu vạch đích đường đua
+        bar_rect = pygame.Rect(x - 16, top_y + 10, self.width + 32, 34)
+        pygame.draw.rect(screen, (20, 22, 30), bar_rect)
+        sq = 11
+        cols = (bar_rect.width + sq - 1) // sq
+        for r in range(3):
+            for c in range(cols):
+                if (r + c) % 2 == 0:
+                    rx = bar_rect.x + c * sq
+                    ry = bar_rect.y + r * sq
+                    rw = min(sq, bar_rect.right - rx)
+                    rh = min(sq, bar_rect.bottom - ry)
+                    pygame.draw.rect(screen, (248, 250, 255), (rx, ry, rw, rh))
+        pygame.draw.rect(screen, (255, 215, 65), bar_rect, 3)
+
+        # Biển báo "ĐÍCH!" phía trên
+        banner = pygame.Rect(x - 24, top_y - 42, self.width + 48, 30)
+        pygame.draw.rect(screen, (26, 32, 54), banner, border_radius=6)
+        pygame.draw.rect(screen, (255, 215, 65), banner, 2, border_radius=6)
+        lbl = get_cached_font("vn", 18, bold=True).render(t("story_finish_gate"), True, (255, 225, 85))
+        screen.blit(lbl, lbl.get_rect(center=banner.center))
+
+        # Dải ruy-băng đỏ ngang đường (đứt tung khi Dino chạm qua!)
+        if not self.crossed:
+            ry = self.ground_y - 54
+            pygame.draw.rect(screen, (245, 52, 72), (x + 12, ry, self.width - 24, 12))
+            pygame.draw.rect(screen, (255, 230, 120), (x + 12, ry + 3, self.width - 24, 4))
 
 
 class StoryGameSession(SoloGameSession):
@@ -71,6 +129,7 @@ class StoryGameSession(SoloGameSession):
         self.total_stage_gems: int = 0
         self.unlocked_skin_name: Optional[str] = None
         self._outro_done: bool = False
+        self.finish_gate: Optional[FinishLineGate] = None
 
         # Cắt cảnh thoại mở đầu (bỏ qua nếu đang chạy Boss Rush)
         if not self.boss_rush_mode and self.stage.intro_dialogue:
@@ -223,8 +282,28 @@ class StoryGameSession(SoloGameSession):
             stars += 1
         return min(3, stars)
 
+    def _compute_target_speed(self, proposed_speed: float) -> float:
+        """Giữ tốc độ mượt và ổn định trong trận Boss để người chơi dễ đọc chiêu thức."""
+        if self.boss is not None:
+            boss_cap = gs.OBSTACLE_SPEED_MIN * 1.12 * self.stage.speed_scale
+            return min(proposed_speed, boss_cap)
+        stage_cap = gs.OBSTACLE_SPEED_MIN * 1.48 * self.stage.speed_scale
+        return min(proposed_speed, stage_cap)
+
+    def _spawn_obstacle(self) -> None:
+        if self.finish_gate is not None:
+            return
+        super()._spawn_obstacle()
+
+    def _spawn_hazard(self) -> None:
+        if self.finish_gate is not None:
+            return
+        super()._spawn_hazard()
+
     def _get_progress_ratio(self) -> float:
         st = self.stage
+        if st.objective_type == "score":
+            return min(1.0, self.score / max(1, st.target_value))
         if st.objective_type == "distance":
             return min(1.0, self.distance_meters / max(1, st.target_value))
         if st.objective_type == "collect_coins":
@@ -235,17 +314,23 @@ class StoryGameSession(SoloGameSession):
             return max(0.0, min(1.0, 1.0 - (self.boss.hp / max(1, self.boss.max_hp))))
         return 0.0
 
-    def _is_objective_complete(self) -> bool:
+    def _is_goal_reached(self) -> bool:
         st = self.stage
+        if st.objective_type == "score":
+            return self.score >= st.target_value
         if st.objective_type == "distance":
             return self.distance_meters >= st.target_value
         if st.objective_type == "collect_coins":
             return self.coins_earned >= st.target_value
         if st.objective_type == "fever_trigger":
             return self.fever.triggers_count >= st.target_value
+        return False
+
+    def _is_objective_complete(self) -> bool:
+        st = self.stage
         if st.objective_type == "boss":
             return self.boss is not None and self.boss.defeated
-        return False
+        return self.finish_gate is not None and self.finish_gate.crossed
 
     def _finalize_run(self, won: bool = False, timeout: bool = False) -> None:
         if self._result_recorded:
@@ -366,6 +451,25 @@ class StoryGameSession(SoloGameSession):
                 self._heart_drop_timer = 16.0
                 self.items.append(HeartItem(float(gs.SCREEN_WIDTH + 90), self.game_speed, gs.GROUND_Y))
 
+        # Khi đạt đủ điểm mục tiêu ở màn thường -> thả Cổng Về Đích (FinishLineGate) & dừng sinh vật cản!
+        if self.stage.objective_type != "boss":
+            if self.finish_gate is None and self._is_goal_reached():
+                self.finish_gate = FinishLineGate(float(gs.SCREEN_WIDTH + 120), ground_y=gs.GROUND_Y)
+                self.obstacles = [o for o in self.obstacles if o.x < gs.SCREEN_WIDTH - 40]
+                self.ui.trigger_biome_banner(t("story_finish_spawned"), (255, 220, 75), raw_text=True)
+                play_sound("score", volume=0.85)
+            elif self.finish_gate is not None and not self.finish_gate.crossed:
+                self.finish_gate.update(self.game_speed, dt)
+                if self.dino.x + self.dino.width >= self.finish_gate.x + 26:
+                    self.finish_gate.crossed = True
+                    self._spawn_burst(
+                        self.finish_gate.x + 40,
+                        self.ground_y - 70 if hasattr(self, "ground_y") else gs.GROUND_Y - 70,
+                        [(255, 215, 55), (255, 75, 95), (90, 235, 165), (95, 220, 255)],
+                        count=44,
+                        speed_scale=1.4,
+                    )
+
         if self._is_objective_complete():
             if not self.boss_rush_mode and not self._outro_done and self.stage.outro_dialogue:
                 self._outro_done = True
@@ -399,13 +503,21 @@ class StoryGameSession(SoloGameSession):
                 self._finalize_run(won=True, timeout=False)
 
     def _draw_extra_world(self) -> None:
+        if self.finish_gate is not None:
+            self.finish_gate.draw(self.screen)
         if self.boss is not None:
             self.boss.draw(self.screen)
         for bp in self.boss_projectiles:
             bp.draw(self.screen)
 
     def _draw_extra_hud(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
-        stage_lbl = f"{t('story_stage_short')} {self.stage.id}: {t(self.stage.name_key)}"
+        if self.stage.objective_type == "score":
+            if self.finish_gate is not None:
+                stage_lbl = f"{t('story_stage_short')} {self.stage.id}: {t('story_finish_gate')}!"
+            else:
+                stage_lbl = f"{t('story_stage_short')} {self.stage.id}: {self.score} / {self.stage.target_value} {t('score')}"
+        else:
+            stage_lbl = f"{t('story_stage_short')} {self.stage.id}: {t(self.stage.name_key)}"
         boss_name = t(self.boss.spec.name_key) if self.boss is not None else None
         self.ui.draw_story_hud(
             self.screen,

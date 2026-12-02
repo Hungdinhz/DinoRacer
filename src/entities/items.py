@@ -246,13 +246,15 @@ class CounterOrbItem(Item):
 
     def draw(self, screen: pygame.Surface) -> None:
         cx, cy = int(self.x + self.width * 0.5), int(self.y + self.height * 0.5)
-        pulse = int(math.sin(self._bob_phase * 2.0) * 4)
-        pygame.draw.circle(screen, (255, 120, 55), (cx, cy), self.width // 2 + 5 + pulse, 3)
+        pulse = int(math.sin(self._bob_phase * 2.0) * 3)
+        r = self.width // 2 + 5 + pulse
+        pts = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
+        pygame.draw.polygon(screen, (255, 195, 58), pts, 2)
         sp = get_item_sprite("energy_orb")
         if sp is not None:
             screen.blit(sp, (int(self.x), int(self.y)))
         else:
-            pygame.draw.circle(screen, (255, 195, 65), (cx, cy), self.width // 2)
+            pygame.draw.polygon(screen, (255, 195, 65), pts)
 
 
 POWERUP_CLASS_MAP = {

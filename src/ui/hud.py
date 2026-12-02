@@ -90,8 +90,13 @@ class HUDRenderer:
         self._milestone_text = f"{t('milestone')} {score_value}!"
         self._milestone_timer = gs.MILESTONE_BANNER_DURATION
 
-    def trigger_biome_banner(self, map_name: str, accent_color: Tuple[int, int, int] = (255, 215, 70)) -> None:
-        self._biome_banner_text = f"{t('entering_map')}: {map_name}"
+    def trigger_biome_banner(
+        self,
+        map_name: str,
+        accent_color: Tuple[int, int, int] = (255, 215, 70),
+        raw_text: bool = False,
+    ) -> None:
+        self._biome_banner_text = map_name if raw_text else f"{t('entering_map')}: {map_name}"
         self._biome_banner_color = accent_color
         self._biome_banner_timer = 2.4
 
@@ -217,42 +222,50 @@ class HUDRenderer:
         fever_gauge: float,
         fever_active_ratio: float,
     ) -> None:
-        """Vẽ thanh Kỹ Năng Chủ Động (Q) & thanh FEVER gọn đẹp ở mép dưới giữa màn hình."""
-        bw, bh = 230, 22
+        """Vẽ thanh Kỹ Năng Chủ Động (Q) & thanh FEVER trên khay nền tối gọn sắc nét, cực dễ đọc trên mọi map."""
+        bw, bh = 250, 20
         cx = self.width // 2
+        sy = self.height - 38
+
+        # Khay nền tối mờ gọn gàng giúp chữ và thanh nổi 100% trên mọi gạch đường
+        dock_w = bw * 2 + 104
+        dock_h = 56
+        dock_x = cx - dock_w // 2
+        dock_y = sy - 28
+        screen.blit(get_overlay_surface(dock_w, dock_h, (12, 16, 30, 215)), (dock_x, dock_y))
+        pygame.draw.rect(screen, (78, 96, 138), (dock_x, dock_y, dock_w, dock_h), 1, border_radius=10)
 
         # 1. Thanh Kỹ Năng Chủ Động (bên trái tâm)
-        sx = cx - bw - 18
-        sy = self.height - 46
+        sx = cx - bw - 16
         ready = skill_energy >= gs.SKILL_MAX_ENERGY and skill_active_ratio <= 0.0
         active = skill_active_ratio > 0.0
         ratio = skill_active_ratio if active else max(0.0, min(1.0, skill_energy / gs.SKILL_MAX_ENERGY))
-        pygame.draw.rect(screen, (18, 22, 42), (sx, sy, bw, bh), border_radius=8)
+        pygame.draw.rect(screen, (22, 28, 48), (sx, sy, bw, bh), border_radius=6)
         fill_w = max(0, int(bw * ratio))
         if fill_w > 0:
-            col = (255, 235, 90) if ready else skill_color
-            pygame.draw.rect(screen, col, (sx, sy, fill_w, bh), border_radius=8)
-        border = (255, 240, 120) if (ready or active) else (130, 148, 195)
-        pygame.draw.rect(screen, border, (sx, sy, bw, bh), 3 if (ready or active) else 1, border_radius=8)
+            col = (255, 226, 78) if ready else skill_color
+            pygame.draw.rect(screen, col, (sx, sy, fill_w, bh), border_radius=6)
+        border = (255, 235, 110) if (ready or active) else (120, 140, 185)
+        pygame.draw.rect(screen, border, (sx, sy, bw, bh), 2 if (ready or active) else 1, border_radius=6)
         lbl_str = (
             f"[Q] {skill_name} — {t('skill_ready_tag')}"
             if ready
             else (f"{skill_name}!" if active else f"[Q] {skill_name} {int(ratio * 100)}%")
         )
-        st = self.font_tiny.render(lbl_str, True, (255, 255, 255))
+        st = self.font_tiny.render(lbl_str, True, (255, 240, 155) if ready else (240, 245, 255))
         screen.blit(st, st.get_rect(center=(sx + bw // 2, sy - 12)))
 
         # 2. Thanh FEVER Mode (bên phải tâm)
-        fx = cx + 18
+        fx = cx + 16
         fy = sy
         f_active = fever_active_ratio > 0.0
         f_ratio = fever_active_ratio if f_active else max(0.0, min(1.0, fever_gauge / gs.FEVER_MAX))
-        pygame.draw.rect(screen, (18, 22, 42), (fx, fy, bw, bh), border_radius=8)
+        pygame.draw.rect(screen, (22, 28, 48), (fx, fy, bw, bh), border_radius=6)
         ffill = max(0, int(bw * f_ratio))
         if ffill > 0:
             fcol = (255, 95, 195) if f_active else (255, 175, 45)
-            pygame.draw.rect(screen, fcol, (fx, fy, ffill, bh), border_radius=8)
-        pygame.draw.rect(screen, (255, 215, 85) if f_active else (130, 148, 195), (fx, fy, bw, bh), 2, border_radius=8)
+            pygame.draw.rect(screen, fcol, (fx, fy, ffill, bh), border_radius=6)
+        pygame.draw.rect(screen, (255, 215, 85) if f_active else (120, 140, 185), (fx, fy, bw, bh), 2 if f_active else 1, border_radius=6)
         flbl = t("fever_active_tag") if f_active else f"FEVER {int(f_ratio * 100)}%"
         ft = self.font_tiny.render(flbl, True, (255, 230, 110) if f_active else (240, 242, 255))
         screen.blit(ft, ft.get_rect(center=(fx + bw // 2, fy - 12)))
@@ -269,47 +282,57 @@ class HUDRenderer:
         boss_max_hp: int = 1,
         boss_enraged: bool = False,
     ) -> None:
-        """HUD riêng cho Chế Độ Cốt Truyện: Tim HP, thanh tiến độ màn & thanh máu Boss."""
-        # Tim HP ngay dưới bảng điểm (trái)
-        hx = 20
-        hy = 166
-        heart_icon = _get_small_icon("heart", (24, 24))
+        """HUD riêng cho Chế Độ Cốt Truyện: khay Tim HP rõ nét, thanh tiến độ điểm / thanh máu Boss có nền tương phản cao."""
+        # Khay Tim HP ngay dưới bảng điểm (trái)
+        hx = 18
+        hy = 160
+        hp_w = max(108, max_hp * 28 + 18)
+        screen.blit(get_overlay_surface(hp_w, 34, (14, 18, 34, 210)), (hx, hy))
+        pygame.draw.rect(screen, (235, 82, 108), (hx, hy, hp_w, 34), 1, border_radius=8)
+        heart_icon = _get_small_icon("heart", (22, 22))
         for i in range(max_hp):
-            px = hx + i * 28
+            px = hx + 10 + i * 28
+            py = hy + 6
             if i < hp:
                 if heart_icon is not None:
-                    screen.blit(heart_icon, (px, hy))
+                    screen.blit(heart_icon, (px, py))
                 else:
-                    pygame.draw.circle(screen, (240, 58, 86), (px + 12, hy + 12), 10)
+                    pygame.draw.rect(screen, (240, 58, 86), (px + 2, py + 2, 18, 18), border_radius=4)
             else:
-                pygame.draw.circle(screen, (55, 48, 72), (px + 12, hy + 12), 9)
-                pygame.draw.circle(screen, (110, 95, 130), (px + 12, hy + 12), 9, 2)
+                pygame.draw.rect(screen, (48, 42, 66), (px + 3, py + 3, 16, 16), border_radius=4)
+                pygame.draw.rect(screen, (108, 96, 134), (px + 3, py + 3, 16, 16), 1, border_radius=4)
 
-        # Thanh Boss HP hoặc Thanh Tiến Độ Màn Chơi ở giữa trên cùng
+        # Thanh Boss HP hoặc Thanh Tiến Độ Điểm Màn Chơi ở giữa trên cùng (có khay nền tối đọc rõ 100%)
         cx = self.width // 2
         if boss_name is not None:
-            bw, bh = 460, 24
+            bw, bh = 460, 22
             bx, by = cx - bw // 2, 46
+            panel = pygame.Rect(bx - 16, 12, bw + 32, 64)
+            screen.blit(get_overlay_surface(panel.width, panel.height, (14, 16, 32, 215)), panel.topleft)
+            pygame.draw.rect(screen, (255, 82, 96) if boss_enraged else (255, 198, 72), panel, 2, border_radius=10)
             ratio = max(0.0, min(1.0, boss_hp / max(1, boss_max_hp)))
-            pygame.draw.rect(screen, (22, 16, 36), (bx, by, bw, bh), border_radius=10)
+            pygame.draw.rect(screen, (28, 22, 44), (bx, by, bw, bh), border_radius=7)
             fill = max(0, int(bw * ratio))
-            col = (255, 55, 80) if boss_enraged else (235, 125, 45)
+            col = (248, 56, 78) if boss_enraged else (238, 128, 44)
             if fill > 0:
-                pygame.draw.rect(screen, col, (bx, by, fill, bh), border_radius=10)
-            pygame.draw.rect(screen, (255, 215, 85), (bx, by, bw, bh), 2, border_radius=10)
+                pygame.draw.rect(screen, col, (bx, by, fill, bh), border_radius=7)
+            pygame.draw.rect(screen, (255, 220, 100), (bx, by, bw, bh), 2, border_radius=7)
             tag = f"{boss_name}  ({boss_hp}/{boss_max_hp})" + (f"  [{t('boss_enraged')}]" if boss_enraged else "")
             nt = self.font_small.render(tag, True, (255, 225, 115) if not boss_enraged else (255, 120, 120))
-            screen.blit(nt, nt.get_rect(center=(cx, by - 16)))
+            screen.blit(nt, nt.get_rect(center=(cx, 28)))
         else:
-            bw, bh = 380, 18
-            bx, by = cx - bw // 2, 46
+            bw, bh = 380, 16
+            bx, by = cx - bw // 2, 44
+            panel = pygame.Rect(bx - 16, 12, bw + 32, 56)
+            screen.blit(get_overlay_surface(panel.width, panel.height, (14, 18, 34, 210)), panel.topleft)
+            pygame.draw.rect(screen, (95, 218, 155), panel, 1, border_radius=10)
             ratio = max(0.0, min(1.0, progress_ratio))
-            pygame.draw.rect(screen, (20, 28, 52), (bx, by, bw, bh), border_radius=9)
+            pygame.draw.rect(screen, (24, 32, 56), (bx, by, bw, bh), border_radius=7)
             fill = max(4, int(bw * ratio))
-            pygame.draw.rect(screen, (85, 225, 145), (bx, by, fill, bh), border_radius=9)
-            pygame.draw.rect(screen, (220, 235, 255), (bx, by, bw, bh), 2, border_radius=9)
-            lt = self.font_tiny.render(f"{stage_label}  —  {int(ratio * 100)}%", True, (245, 248, 255))
-            screen.blit(lt, lt.get_rect(center=(cx, by - 14)))
+            pygame.draw.rect(screen, (80, 225, 145), (bx, by, fill, bh), border_radius=7)
+            pygame.draw.rect(screen, (220, 235, 255), (bx, by, bw, bh), 1, border_radius=7)
+            lt = self.font_tiny.render(f"{stage_label}  ({int(ratio * 100)}%)", True, (245, 248, 255))
+            screen.blit(lt, lt.get_rect(center=(cx, 27)))
 
     def draw_milestone_and_toasts(self, screen: pygame.Surface) -> None:
         if self._biome_banner_text:

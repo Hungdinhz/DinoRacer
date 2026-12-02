@@ -146,38 +146,44 @@ class LavaPit(BiomeHazard):
 
 
 class FallingHazard(BiomeHazard):
-    """Thiên thạch lửa (Volcano/Void) hoặc Nhũ băng (Glacier) có cảnh báo 0.8s rồi rơi cắm xuống."""
+    """Thiên thạch lửa (Volcano/Void) hoặc Nhũ băng (Glacier) rơi xuống PHÍA TRƯỚC XA (x >= 560),
+    đáp đất thành tảng đá/gai băng dễ nhảy qua — KHÔNG BAO GIỜ rơi thẳng vào đầu Dino!"""
     __slots__ = ("variant", "warn_timer", "falling", "landed", "fall_vy", "landed_timer")
 
     def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, variant: str = "meteor") -> None:
-        w, h = (58, 58) if variant == "meteor" else (44, 68)
-        super().__init__(x, -h - 10, w, h, speed, ground_y, f"falling_{variant}")
+        w, h = (48, 48) if variant == "meteor" else (42, 56)
+        super().__init__(max(float(x), float(gs.SCREEN_WIDTH - 40)), -h - 10, w, h, speed, ground_y, f"falling_{variant}")
         self.variant = variant
-        self.warn_timer = 0.80
+        self.warn_timer = 0.55
         self.falling = False
         self.landed = False
-        self.fall_vy = 760.0 if variant == "meteor" else 820.0
+        self.fall_vy = 1120.0 if variant == "meteor" else 1180.0
         self.landed_timer = 0.0
         self.damaging = False
 
     def update(self, dt: float) -> None:
         dt = max(0.0, min(dt, gs.MAX_DT))
-        self.x -= self.speed * (dt * gs.REF_FPS)
         self._timer += dt
         if self.warn_timer > 0.0:
+            # Cảnh báo khi đang ở xa bên phải (x >= 720) -> người chơi thấy cực rõ điểm rơi
+            self.x -= self.speed * 0.55 * (dt * gs.REF_FPS)
             self.warn_timer = max(0.0, self.warn_timer - dt)
             if self.warn_timer <= 0.0:
                 self.falling = True
                 self.damaging = True
-                self.y = 40.0
+                self.y = 48.0
         elif self.falling:
+            # Rơi rất nhanh ở xa phía trước để đáp đất tại x >= 560, không rơi trúng đầu Dino
+            self.x -= self.speed * 0.45 * (dt * gs.REF_FPS)
             self.y += self.fall_vy * dt
             if self.y + self.height >= self.ground_y:
                 self.y = float(self.ground_y - self.height)
                 self.falling = False
                 self.landed = True
-                self.landed_timer = 1.6
+                self.landed_timer = 4.0
         elif self.landed:
+            # Đã đáp đất -> trượt theo tốc độ mặt đất bình thường để người chơi nhảy qua công bằng!
+            self.x -= self.speed * (dt * gs.REF_FPS)
             self.landed_timer = max(0.0, self.landed_timer - dt)
 
     def get_rect(self) -> pygame.Rect:
@@ -187,14 +193,14 @@ class FallingHazard(BiomeHazard):
 
     def draw(self, screen: pygame.Surface) -> None:
         if self.warn_timer > 0.0:
-            # Vẽ tia & vòng hồng tâm cảnh báo đỏ/xanh cực rõ trên mặt đất
-            col = (255, 85, 45) if self.variant == "meteor" else (115, 230, 255)
+            col = (255, 85, 45) if self.variant == "meteor" else (95, 225, 255)
             cx = int(self.x + self.width * 0.5)
             if int(self._timer * 14) % 2 == 0:
-                pygame.draw.line(screen, col, (cx, 35), (cx, self.ground_y - 8), 2)
-            pygame.draw.ellipse(screen, col, (cx - 28, self.ground_y - 16, 56, 16), 3)
-            warn = get_cached_font("vn", 20, bold=True).render("!", True, col)
-            screen.blit(warn, warn.get_rect(center=(cx, 54)))
+                for sy in range(54, self.ground_y - 12, 24):
+                    pygame.draw.line(screen, col, (cx, sy), (cx, min(self.ground_y - 12, sy + 12)), 2)
+            pygame.draw.rect(screen, col, (cx - 22, self.ground_y - 12, 44, 10), 2)
+            warn = get_cached_font("vn", 18, bold=True).render("!", True, col)
+            screen.blit(warn, warn.get_rect(center=(cx, self.ground_y - 26)))
             return
 
         sp_name = "meteor" if self.variant == "meteor" else "icicle"
@@ -203,7 +209,7 @@ class FallingHazard(BiomeHazard):
             screen.blit(sp, (int(self.x), int(self.y)))
         else:
             col = (255, 110, 40) if self.variant == "meteor" else (120, 225, 255)
-            pygame.draw.ellipse(screen, col, (int(self.x), int(self.y), self.width, self.height))
+            pygame.draw.rect(screen, col, (int(self.x), int(self.y), self.width, self.height), border_radius=4)
 
 
 class IceBoostPad(BiomeHazard):
@@ -287,14 +293,15 @@ class VoidPortal(BiomeHazard):
         if sp is not None:
             screen.blit(sp, (int(self.x), int(self.y)))
         else:
-            pygame.draw.ellipse(screen, (185, 85, 255), self.get_rect(), 4)
-        pulse = int(math.sin(self._timer * 8) * 4)
-        pygame.draw.ellipse(
-            screen,
-            (255, 210, 90),
-            (int(self.x - 4 - pulse // 2), int(self.y - 4), self.width + 8 + pulse, self.height + 8),
-            2,
-        )
+            pygame.draw.rect(screen, (185, 85, 255), self.get_rect(), 3)
+        # Khung thoi sắc nét nhấp nháy nhẹ (KHÔNG vẽ hình oval bóng)
+        pulse = int(math.sin(self._timer * 7) * 3)
+        cx = int(self.x + self.width * 0.5)
+        cy = int(self.y + self.height * 0.5)
+        rx = self.width // 2 + 3 + pulse
+        ry = self.height // 2 + 3 + pulse
+        pts = [(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy)]
+        pygame.draw.polygon(screen, (255, 212, 82), pts, 2)
 
 
 class WindGustController:
@@ -373,7 +380,7 @@ def spawn_biome_hazard(
         # Gió điều khiển riêng bởi WindGustController -> chèn thêm hố cát nhỏ
         hazards.append(QuicksandZone(spawn_x, speed, ground_y=ground_y))
     elif kind == "falling_meteor":
-        hazards.append(FallingHazard(spawn_x - 220, speed, ground_y=ground_y, variant="meteor"))
+        hazards.append(FallingHazard(spawn_x, speed, ground_y=ground_y, variant="meteor"))
     elif kind == "lava_platform":
         plat = ElevatedPlatform(spawn_x, speed, ground_y=ground_y, elevation=116, width=230, theme="lava")
         pit = LavaPit(spawn_x + 36, speed, ground_y=ground_y, width=160)
@@ -381,7 +388,7 @@ def spawn_biome_hazard(
         for i in range(4):
             coins.append((spawn_x + 28 + i * 52, 138.0))
     elif kind == "falling_icicle":
-        hazards.append(FallingHazard(spawn_x - 200, speed, ground_y=ground_y, variant="icicle"))
+        hazards.append(FallingHazard(spawn_x, speed, ground_y=ground_y, variant="icicle"))
     elif kind == "ice_boost":
         hazards.append(IceBoostPad(spawn_x, speed, ground_y=ground_y))
         for i in range(3):

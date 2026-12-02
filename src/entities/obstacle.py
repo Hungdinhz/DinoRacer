@@ -32,13 +32,14 @@ def clear_obstacle_cache() -> None:
     _rotated_cache.clear()
 
 
-def _enhance_visibility(sprite: pygame.Surface, rim_color: tuple[int, int, int], lift: int = 26) -> pygame.Surface:
+def _enhance_visibility(sprite: pygame.Surface, rim_color: tuple[int, int, int], lift: int = 12) -> pygame.Surface:
+    """Viền mực đen sắc nét 1px (KHÔNG phát sáng bóng/mờ) giúp chướng ngại vật nổi bật rõ trên mọi nền."""
     w, h = sprite.get_size()
     out = pygame.Surface((w, h), pygame.SRCALPHA)
     mask = pygame.mask.from_surface(sprite)
-    outline_surf = mask.to_surface(setcolor=(*rim_color, 210), unsetcolor=(0, 0, 0, 0))
-    for ox, oy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, -1), (-1, 1), (1, 1)):
-        out.blit(outline_surf, (ox, oy))
+    dark_outline = mask.to_surface(setcolor=(14, 10, 22, 245), unsetcolor=(0, 0, 0, 0))
+    for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        out.blit(dark_outline, (ox, oy))
     bright = sprite.copy()
     if lift > 0:
         bright.fill((lift, lift, lift, 0), special_flags=pygame.BLEND_RGBA_ADD)
@@ -240,12 +241,12 @@ class SpecialGroundObstacle(Cactus):
                 2, border_radius=4,
             )
         elif self.variant == "void_rift":
-            col = (255, 205, 80) if math.sin(self._pulse_phase) > 0.0 else (185, 85, 255)
-            pygame.draw.ellipse(
-                screen, col,
-                (int(self.x + 8), int(self.y + 8), self.width - 16, self.height - 16),
-                2,
-            )
+            col = (255, 208, 72) if math.sin(self._pulse_phase) > 0.0 else (188, 92, 255)
+            x, y, w, h = int(self.x + 6), int(self.y + 6), self.width - 12, self.height - 12
+            pygame.draw.line(screen, col, (x, y), (x + 10, y), 2)
+            pygame.draw.line(screen, col, (x, y), (x, y + 10), 2)
+            pygame.draw.line(screen, col, (x + w, y + h), (x + w - 10, y + h), 2)
+            pygame.draw.line(screen, col, (x + w, y + h), (x + w, y + h - 10), 2)
 
 
 class Bird(Obstacle):

@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 
 def _format_objective(stage) -> str:
+    if stage.objective_type == "score":
+        return f"{t('obj_score')}: {stage.target_value} {t('score')} + {t('story_finish_gate')}"
     if stage.objective_type == "distance":
         return f"{t('obj_distance')}: {stage.target_value}m"
     if stage.objective_type == "collect_coins":

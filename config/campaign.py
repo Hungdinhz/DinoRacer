@@ -138,8 +138,8 @@ STAGES: tuple[StageConfig, ...] = (
     # ==================== CHƯƠNG 1: THUNG LŨNG KHỞI NGUYÊN ====================
     StageConfig(
         id="1-1", chapter=1, stage_num=1, map_id="valley", name_key="st_1_1",
-        objective_type="distance", target_value=650, boss_id=None, seed=1011, speed_scale=0.92, hazard_rate=0.28,
-        star2_type="coins", star2_target=12, reward_coins=35, reward_gems=3,
+        objective_type="score", target_value=150, boss_id=None, seed=1011, speed_scale=0.86, hazard_rate=0.26,
+        star2_type="coins", star2_target=12, reward_coins=40, reward_gems=3,
         intro_dialogue=(
             ("speaker_guide", "dlg_1_1_a"),
             ("speaker_hero", "dlg_1_1_b"),
@@ -147,13 +147,13 @@ STAGES: tuple[StageConfig, ...] = (
     ),
     StageConfig(
         id="1-2", chapter=1, stage_num=2, map_id="valley", name_key="st_1_2",
-        objective_type="collect_coins", target_value=22, boss_id=None, seed=1012, speed_scale=0.98, hazard_rate=0.34,
-        star2_type="skills_used", star2_target=1, reward_coins=45, reward_gems=4,
+        objective_type="score", target_value=220, boss_id=None, seed=1012, speed_scale=0.90, hazard_rate=0.30,
+        star2_type="skills_used", star2_target=1, reward_coins=50, reward_gems=4,
     ),
     StageConfig(
         id="1-3", chapter=1, stage_num=3, map_id="valley", name_key="st_1_3",
-        objective_type="boss", target_value=150, boss_id="storm_roc", seed=1013, speed_scale=1.0, hazard_rate=0.22,
-        star2_type="boss_fast", star2_target=55, reward_coins=120, reward_gems=15,
+        objective_type="boss", target_value=150, boss_id="storm_roc", seed=1013, speed_scale=0.92, hazard_rate=0.18,
+        star2_type="boss_fast", star2_target=60, reward_coins=120, reward_gems=15,
         intro_dialogue=(
             ("boss_storm_roc", "dlg_1_3_a"),
             ("speaker_hero", "dlg_1_3_b"),
@@ -165,21 +165,21 @@ STAGES: tuple[StageConfig, ...] = (
     # ==================== CHƯƠNG 2: SA MẠC KIM TỰ THÁP ====================
     StageConfig(
         id="2-1", chapter=2, stage_num=1, map_id="desert", name_key="st_2_1",
-        objective_type="distance", target_value=780, boss_id=None, seed=2021, speed_scale=1.0, hazard_rate=0.32,
-        star2_type="coins", star2_target=16, reward_coins=55, reward_gems=4,
+        objective_type="score", target_value=260, boss_id=None, seed=2021, speed_scale=0.92, hazard_rate=0.30,
+        star2_type="coins", star2_target=16, reward_coins=60, reward_gems=4,
         intro_dialogue=(
             ("speaker_guide", "dlg_2_1_a"),
         ),
     ),
     StageConfig(
         id="2-2", chapter=2, stage_num=2, map_id="desert", name_key="st_2_2",
-        objective_type="distance", target_value=950, boss_id=None, seed=2022, speed_scale=1.05, hazard_rate=0.38,
-        star2_type="near_miss", star2_target=3, reward_coins=65, reward_gems=5,
+        objective_type="score", target_value=320, boss_id=None, seed=2022, speed_scale=0.95, hazard_rate=0.34,
+        star2_type="near_miss", star2_target=3, reward_coins=70, reward_gems=5,
     ),
     StageConfig(
         id="2-3", chapter=2, stage_num=3, map_id="desert", name_key="st_2_3",
-        objective_type="boss", target_value=200, boss_id="pharaoh_scorp", seed=2023, speed_scale=1.04, hazard_rate=0.24,
-        star2_type="boss_fast", star2_target=60, reward_coins=160, reward_gems=20,
+        objective_type="boss", target_value=200, boss_id="pharaoh_scorp", seed=2023, speed_scale=0.95, hazard_rate=0.20,
+        star2_type="boss_fast", star2_target=65, reward_coins=160, reward_gems=20,
         intro_dialogue=(
             ("boss_pharaoh_scorp", "dlg_2_3_a"),
         ),
@@ -190,21 +190,21 @@ STAGES: tuple[StageConfig, ...] = (
     # ==================== CHƯƠNG 3: MIỆNG NÚI LỬA DUNG NHAM ====================
     StageConfig(
         id="3-1", chapter=3, stage_num=1, map_id="volcano", name_key="st_3_1",
-        objective_type="distance", target_value=860, boss_id=None, seed=3031, speed_scale=1.04, hazard_rate=0.35,
-        star2_type="coins", star2_target=18, reward_coins=75, reward_gems=5,
+        objective_type="score", target_value=360, boss_id=None, seed=3031, speed_scale=0.95, hazard_rate=0.32,
+        star2_type="coins", star2_target=18, reward_coins=80, reward_gems=5,
         intro_dialogue=(
             ("speaker_guide", "dlg_3_1_a"),
         ),
     ),
     StageConfig(
         id="3-2", chapter=3, stage_num=2, map_id="volcano", name_key="st_3_2",
-        objective_type="distance", target_value=1080, boss_id=None, seed=3032, speed_scale=1.08, hazard_rate=0.40,
-        star2_type="skills_used", star2_target=2, reward_coins=85, reward_gems=6,
+        objective_type="score", target_value=420, boss_id=None, seed=3032, speed_scale=0.98, hazard_rate=0.36,
+        star2_type="skills_used", star2_target=2, reward_coins=90, reward_gems=6,
     ),
     StageConfig(
         id="3-3", chapter=3, stage_num=3, map_id="volcano", name_key="st_3_3",
-        objective_type="boss", target_value=260, boss_id="magma_wyrm", seed=3033, speed_scale=1.06, hazard_rate=0.25,
-        star2_type="boss_fast", star2_target=65, reward_coins=220, reward_gems=25,
+        objective_type="boss", target_value=260, boss_id="magma_wyrm", seed=3033, speed_scale=0.97, hazard_rate=0.20,
+        star2_type="boss_fast", star2_target=70, reward_coins=220, reward_gems=25,
         intro_dialogue=(
             ("boss_magma_wyrm", "dlg_3_3_a"),
         ),
@@ -215,21 +215,21 @@ STAGES: tuple[StageConfig, ...] = (
     # ==================== CHƯƠNG 4: BĂNG HÀ BẮC CỰC ====================
     StageConfig(
         id="4-1", chapter=4, stage_num=1, map_id="glacier", name_key="st_4_1",
-        objective_type="distance", target_value=940, boss_id=None, seed=4041, speed_scale=1.06, hazard_rate=0.36,
-        star2_type="coins", star2_target=20, reward_coins=95, reward_gems=6,
+        objective_type="score", target_value=460, boss_id=None, seed=4041, speed_scale=0.97, hazard_rate=0.33,
+        star2_type="coins", star2_target=20, reward_coins=100, reward_gems=6,
         intro_dialogue=(
             ("speaker_guide", "dlg_4_1_a"),
         ),
     ),
     StageConfig(
         id="4-2", chapter=4, stage_num=2, map_id="glacier", name_key="st_4_2",
-        objective_type="fever_trigger", target_value=1, boss_id=None, seed=4042, speed_scale=1.10, hazard_rate=0.40,
-        star2_type="near_miss", star2_target=4, reward_coins=110, reward_gems=8,
+        objective_type="score", target_value=520, boss_id=None, seed=4042, speed_scale=1.00, hazard_rate=0.36,
+        star2_type="near_miss", star2_target=4, reward_coins=115, reward_gems=8,
     ),
     StageConfig(
         id="4-3", chapter=4, stage_num=3, map_id="glacier", name_key="st_4_3",
-        objective_type="boss", target_value=320, boss_id="frost_titan", seed=4043, speed_scale=1.08, hazard_rate=0.25,
-        star2_type="boss_fast", star2_target=70, reward_coins=280, reward_gems=30,
+        objective_type="boss", target_value=320, boss_id="frost_titan", seed=4043, speed_scale=0.99, hazard_rate=0.20,
+        star2_type="boss_fast", star2_target=75, reward_coins=280, reward_gems=30,
         intro_dialogue=(
             ("boss_frost_titan", "dlg_4_3_a"),
         ),
@@ -240,21 +240,21 @@ STAGES: tuple[StageConfig, ...] = (
     # ==================== CHƯƠNG 5: THÀNH PHỐ NEON 2099 ====================
     StageConfig(
         id="5-1", chapter=5, stage_num=1, map_id="cyber", name_key="st_5_1",
-        objective_type="distance", target_value=1050, boss_id=None, seed=5051, speed_scale=1.10, hazard_rate=0.38,
-        star2_type="coins", star2_target=24, reward_coins=120, reward_gems=8,
+        objective_type="score", target_value=580, boss_id=None, seed=5051, speed_scale=1.00, hazard_rate=0.34,
+        star2_type="coins", star2_target=24, reward_coins=125, reward_gems=8,
         intro_dialogue=(
             ("speaker_guide", "dlg_5_1_a"),
         ),
     ),
     StageConfig(
         id="5-2", chapter=5, stage_num=2, map_id="cyber", name_key="st_5_2",
-        objective_type="distance", target_value=1250, boss_id=None, seed=5052, speed_scale=1.14, hazard_rate=0.44,
-        star2_type="skills_used", star2_target=2, reward_coins=140, reward_gems=10,
+        objective_type="score", target_value=650, boss_id=None, seed=5052, speed_scale=1.03, hazard_rate=0.38,
+        star2_type="skills_used", star2_target=2, reward_coins=145, reward_gems=10,
     ),
     StageConfig(
         id="5-3", chapter=5, stage_num=3, map_id="cyber", name_key="st_5_3",
-        objective_type="boss", target_value=400, boss_id="omega_99", seed=5053, speed_scale=1.12, hazard_rate=0.26,
-        star2_type="boss_fast", star2_target=75, reward_coins=350, reward_gems=40,
+        objective_type="boss", target_value=400, boss_id="omega_99", seed=5053, speed_scale=1.02, hazard_rate=0.22,
+        star2_type="boss_fast", star2_target=80, reward_coins=350, reward_gems=40,
         intro_dialogue=(
             ("boss_omega_99", "dlg_5_3_a"),
         ),
@@ -265,8 +265,8 @@ STAGES: tuple[StageConfig, ...] = (
     # ==================== CHƯƠNG 6: LÕI THIÊN THẠCH HƯ KHÔNG (PHÁ ĐẢO!) ====================
     StageConfig(
         id="6-1", chapter=6, stage_num=1, map_id="void_core", name_key="st_6_1",
-        objective_type="distance", target_value=1150, boss_id=None, seed=6061, speed_scale=1.14, hazard_rate=0.42,
-        star2_type="near_miss", star2_target=4, reward_coins=160, reward_gems=12,
+        objective_type="score", target_value=720, boss_id=None, seed=6061, speed_scale=1.02, hazard_rate=0.36,
+        star2_type="near_miss", star2_target=4, reward_coins=165, reward_gems=12,
         intro_dialogue=(
             ("speaker_guide", "dlg_6_1_a"),
             ("boss_chrono_rex", "dlg_6_1_b"),
@@ -274,13 +274,13 @@ STAGES: tuple[StageConfig, ...] = (
     ),
     StageConfig(
         id="6-2", chapter=6, stage_num=2, map_id="void_core", name_key="st_6_2",
-        objective_type="distance", target_value=1400, boss_id=None, seed=6062, speed_scale=1.18, hazard_rate=0.46,
-        star2_type="skills_used", star2_target=3, reward_coins=190, reward_gems=15,
+        objective_type="score", target_value=820, boss_id=None, seed=6062, speed_scale=1.05, hazard_rate=0.38,
+        star2_type="skills_used", star2_target=3, reward_coins=195, reward_gems=15,
     ),
     StageConfig(
         id="6-3", chapter=6, stage_num=3, map_id="void_core", name_key="st_6_3",
-        objective_type="boss", target_value=520, boss_id="chrono_rex", seed=6063, speed_scale=1.15, hazard_rate=0.30,
-        star2_type="boss_fast", star2_target=85, reward_coins=600, reward_gems=80,
+        objective_type="boss", target_value=520, boss_id="chrono_rex", seed=6063, speed_scale=1.04, hazard_rate=0.22,
+        star2_type="boss_fast", star2_target=90, reward_coins=600, reward_gems=80,
         intro_dialogue=(
             ("boss_chrono_rex", "dlg_6_3_a"),
             ("speaker_hero", "dlg_6_3_b"),

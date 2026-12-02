@@ -189,9 +189,12 @@ class UILayer:
         self.hud.trigger_milestone(score_value)
 
     def trigger_biome_banner(
-        self, map_name: str, accent_color: Tuple[int, int, int] = (255, 215, 70)
+        self,
+        map_name: str,
+        accent_color: Tuple[int, int, int] = (255, 215, 70),
+        raw_text: bool = False,
     ) -> None:
-        self.hud.trigger_biome_banner(map_name, accent_color=accent_color)
+        self.hud.trigger_biome_banner(map_name, accent_color=accent_color, raw_text=raw_text)
 
     def draw_milestone_and_toasts(self, screen: pygame.Surface) -> None:
         self.hud.draw_milestone_and_toasts(screen)

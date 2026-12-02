@@ -53,6 +53,9 @@ class TestGameplayModes(HeadlessGameTestCase):
                 runner.dino.invuln_timer = 1.0
                 runner.update(dt=1 / 60)
                 for it in runner.items:
+                    # Skip coins currently being actively pulled horizontally by Coin Magnet
+                    if getattr(runner, "magnet_timer", 0.0) > 0.0 and type(it).__name__ == "Coin":
+                        continue
                     ir = it.get_rect()
                     for obs in runner.obstacles:
                         overlap_x = (ir.right + 30 > obs.x) and (ir.left - 30 < obs.x + obs.width)

@@ -146,39 +146,41 @@ class BossEntity:
                 )
             )
         elif pattern == "meteor_rain":
-            # 2-3 thiên thạch/tảng băng rơi có cảnh báo 0.8s
+            # 2-3 thiên thạch rơi XUỐNG PHÍA TRƯỚC XA (x >= 680) rồi lăn/trượt trên mặt đất để người chơi NHẢY QUA công bằng 100%!
+            # KHÔNG BAO GIỜ rơi thẳng lên đầu Dino (x = 110)!
             count = 3 if self.enraged else 2
+            ground_slide_vx = -max(390.0, game_speed * 54.0)
             for i in range(count):
-                tx = 220.0 + i * 210.0 + random.uniform(-35, 35)
+                tx = 680.0 + i * 245.0 + random.uniform(-20, 20)
                 out.append(
                     BossProjectile(
                         tx,
-                        30.0,
-                        vx=-spd * 0.25,
-                        vy=640.0,
-                        width=48,
-                        height=48,
+                        24.0,
+                        vx=ground_slide_vx,
+                        vy=980.0,
+                        width=46,
+                        height=46,
                         color=col,
                         kind="meteor",
-                        parriable=False,
-                        warn_timer=0.75 + i * 0.16,
+                        parriable=True,
+                        warn_timer=0.62 + i * 0.18,
                     )
                 )
         elif pattern == "laser_sweep":
-            # Tia laser quét toàn chiều ngang (có 0.8s cảnh báo đỏ) — chọn tầm thấp (nhảy) hoặc tầm đầu (cúi)
+            # Tia laser quét ngang có cảnh báo rõ 0.85s: tầm thấp (nhảy vượt) hoặc tầm đầu (cúi chui lọt >= 32px!)
             low_beam = (self._pattern_idx % 2 == 0)
-            by = (self.ground_y - 40) if low_beam else (self.ground_y - 96)
+            by = (self.ground_y - 38) if low_beam else (self.ground_y - 110)
             out.append(
                 BossProjectile(
                     0.0,
                     by,
                     vx=0.0,
                     width=gs.SCREEN_WIDTH - 140,
-                    height=26,
+                    height=22,
                     color=col,
                     kind="laser_sweep",
                     parriable=False,
-                    warn_timer=0.80,
+                    warn_timer=0.85,
                 )
             )
         else:  # swoop
@@ -215,11 +217,19 @@ class BossEntity:
         shadow_r = pygame.Rect(int(self.x + 24), int(self.ground_y - 12), self.width - 48, 14)
         pygame.draw.ellipse(screen, (20, 14, 30), shadow_r)
 
-        # Hào quang Phase 2 Enraged
+        # Dấu hiệu Phase 2 Cuồng Nộ bằng góc tia năng lượng sắc cạnh (KHÔNG vẽ vòng tròn bóng!)
         if self.enraged and not self.defeated:
-            cx, cy = int(self.x + self.width * 0.5), int(self.y + self.height * 0.5)
-            pulse = int(math.sin(self._bob_phase * 2.5) * 6)
-            pygame.draw.circle(screen, (255, 65, 85), (cx, cy), self.width // 2 + 10 + pulse, 3)
+            bx, by, bw, bh = int(self.x - 4), int(self.y - 4), self.width + 8, self.height + 8
+            col = (255, 68, 86) if int(self._bob_phase * 2.5) % 2 == 0 else (255, 205, 68)
+            clen = 18
+            for (px, py, dx, dy) in (
+                (bx, by, 1, 1),
+                (bx + bw, by, -1, 1),
+                (bx, by + bh, 1, -1),
+                (bx + bw, by + bh, -1, -1),
+            ):
+                pygame.draw.line(screen, col, (px, py), (px + dx * clen, py), 3)
+                pygame.draw.line(screen, col, (px, py), (px, py + dy * clen), 3)
 
         frames = get_boss_sheet(self.boss_id, self.enraged, self.width, self.height)
         if frames:

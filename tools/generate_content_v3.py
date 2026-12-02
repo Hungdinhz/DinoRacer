@@ -1,10 +1,10 @@
 """
-Content v3 Asset Generator - Sinh toàn bộ tài nguyên pixel-art chuẩn snake_case cho bản v3.0:
-1. Map 6 `void_core` (Lõi Thiên Thạch Hư Không): 2 lớp parallax seamless, tile, 3 vật cản đất, 1 special, 6 aerial.
-2. 2 Hero/Skin mới: `thunder_wolf` (Sói Lôi Thần) & `cosmic_rex` (Khủng Long Hoàng Kim Vũ Trụ).
-3. 3 Item mới: `energy_orb.png`, `heart.png`, `fever_star.png`.
-4. 6 Boss (`assets/images/bosses/<id>/{idle,enraged}.png`, 4 frames × 140x140).
-5. 8 Biome Hazard sprites (`assets/images/hazards/*.png`).
+Content v3 Asset Generator (Crisp Pixel-Art Edition — KHÔNG bóng bóng, sắc nét dễ nhìn):
+1. Map 6 `void_core` (Lõi Thiên Thạch Hư Không): nền dịu mắt tách nền rõ, tile tối gọn, vật cản góc cạnh sắc nét, aerial 6 frame chuẩn duck clearance (y: 12..39).
+2. 2 Hero/Skin mới: `thunder_wolf` & `cosmic_rex` (32x32 pixel-art chuẩn).
+3. 3 Item mới: `energy_orb.png`, `heart.png`, `fever_star.png` (pixel-art sắc nét).
+4. 6 Boss (`assets/images/bosses/<id>/{idle,enraged}.png`, 4 frames × 140x140 vẽ từ lưới 35x35 upscale NEAREST 4x!).
+5. 8 Biome Hazard sprites (`assets/images/hazards/*.png` vẽ pixel-art góc cạnh sắc nét).
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def _draw_vertical_gradient(img: Image.Image, stops: list[tuple[float, tuple[int
         draw.line([(0, y), (w, y)], fill=(*col, 255))
 
 
-def _add_pixel_outline(img: Image.Image, outline_col: tuple[int, int, int, int] = (20, 16, 32, 255)) -> Image.Image:
+def _add_pixel_outline(img: Image.Image, outline_col: tuple[int, int, int, int] = (16, 12, 24, 255)) -> Image.Image:
     w, h = img.size
     src = img.load()
     out = img.copy()
@@ -55,6 +55,11 @@ def _add_pixel_outline(img: Image.Image, outline_col: tuple[int, int, int, int] 
                         dst[x, y] = outline_col
                         break
     return out
+
+
+def _upscale_pixel_art(small: Image.Image, target_size: tuple[int, int], outline_col=(16, 12, 24, 255)) -> Image.Image:
+    outlined = _add_pixel_outline(small, outline_col)
+    return outlined.resize(target_size, Image.Resampling.NEAREST)
 
 
 def _make_sheet(frames: list[Image.Image], out_path: Path) -> None:
@@ -86,118 +91,119 @@ def _tint_slash_sheet(target_path: Path, palette_fn) -> None:
         rgba.save(target_path)
 
 
-# ==================== 1. MAP 6: VOID CORE ====================
+# ==================== 1. MAP 6: VOID CORE (DỊU MẮT, SẮC NÉT, KHÔNG RỐI) ====================
 
 def generate_void_core_map() -> None:
     out = IMG_DIR / "maps" / "void_core"
     out.mkdir(parents=True, exist_ok=True)
     W, H = 576, 324
 
-    # bg_far: Tinh vân tím-đen + Vòng xoáy Lõi Thời Không vàng-tím + Sao vũ trụ (100% opaque!)
+    # bg_far: Nền đêm vũ trụ dịu mắt, tinh tế (KHÔNG vẽ vòng tròn bullseye lớn gây rối mắt!)
     far = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     _draw_vertical_gradient(far, [
-        (0.0, (10, 6, 26)),
-        (0.45, (34, 14, 68)),
-        (0.80, (74, 24, 114)),
-        (1.0, (44, 18, 72)),
+        (0.0, (12, 14, 30)),
+        (0.42, (22, 19, 48)),
+        (0.76, (38, 26, 68)),
+        (1.0, (24, 18, 44)),
     ])
     fx = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     df = ImageDraw.Draw(fx)
     rng = random.Random(6063)
-    # Tinh vân phát sáng
-    for cx, cy, rx, ry, col in (
-        (140, 110, 120, 48, (155, 55, 225, 55)),
-        (410, 95, 130, 56, (255, 175, 65, 50)),
-        (290, 165, 180, 42, (115, 75, 245, 50)),
-    ):
-        df.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=col)
-    # Vòng xoáy Lõi Hư Không (Chrono Rift)
-    rcx, rcy = 340, 118
-    for r, col in ((64, (165, 80, 255, 80)), (48, (255, 195, 70, 110)), (30, (255, 240, 165, 180)), (16, (255, 255, 255, 235))):
-        df.ellipse((rcx - r, rcy - r, rcx + r, rcy + r), fill=col)
-    # Sao lấp lánh
-    for _ in range(75):
-        sx, sy = rng.randint(0, W - 1), rng.randint(4, 240)
-        sc = rng.choice([(255, 240, 180, 230), (210, 175, 255, 220), (140, 235, 255, 210)])
+    # Dải sao mảnh gọn & tinh vân mờ nhẹ phía xa trên cao (tách hẳn vùng chạy phía dưới)
+    for y_band, col in ((64, (92, 62, 152, 26)), (96, (128, 78, 175, 22)), (128, (72, 95, 165, 20))):
+        df.rectangle((0, y_band, W, y_band + 22), fill=col)
+    for _ in range(65):
+        sx, sy = rng.randint(0, W - 1), rng.randint(6, 175)
+        sc = rng.choice([(210, 220, 245, 180), (245, 225, 165, 165), (155, 215, 245, 155)])
         df.rectangle((sx, sy, sx + 1, sy + 1), fill=sc)
+    # Đỉnh núi đá vũ trụ xa tít (low-contrast để không lẫn với vật cản)
+    far_ridge = [(0, 250), (68, 196), (132, 222), (218, 184), (308, 226), (396, 190), (492, 224), (576, 202), (576, 324), (0, 324)]
+    df.polygon(far_ridge, fill=(24, 18, 46, 255))
     far = Image.alpha_composite(far, fx)
     far.save(out / "bg_far.png")
 
-    # bg_mid: Các đảo thiên thạch lơ lửng & cột cổ tự vỡ (seamless)
+    # bg_mid: Các khối đá cổ tự tối dịu phía xa (không có chi tiết sáng gắt gây nhầm với vật cản)
     mid = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     dm = ImageDraw.Draw(mid)
-    for ix, iy, iw, ih in ((64, 212, 92, 42), (245, 192, 118, 48), (455, 218, 86, 38)):
-        dm.polygon([(ix, iy), (ix + iw, iy), (ix + iw - 18, iy + ih), (ix + 16, iy + ih)], fill=(38, 22, 68, 255))
-        dm.line([(ix, iy), (ix + iw, iy)], fill=(255, 200, 80, 245), width=3)
-        dm.rectangle((ix + iw // 2 - 6, iy - 34, ix + iw // 2 + 6, iy), fill=(54, 34, 94, 255))
-        dm.rectangle((ix + iw // 2 - 2, iy - 28, ix + iw // 2 + 2, iy - 8), fill=(255, 205, 80, 235))
-    # Dải nền đá vũ trụ đáy
-    dm.rectangle((0, 272, W, H), fill=(26, 14, 48, 255))
-    dm.line([(0, 272), (W, 272)], fill=(195, 95, 255, 220), width=2)
+    for ix, iy, iw, ih in ((52, 228, 74, 34), (250, 214, 92, 38), (446, 226, 78, 34)):
+        dm.polygon([(ix, iy), (ix + iw, iy), (ix + iw - 12, iy + ih), (ix + 12, iy + ih)], fill=(32, 24, 58, 220))
+        dm.line([(ix + 2, iy), (ix + iw - 2, iy)], fill=(96, 78, 142, 200), width=2)
+    dm.rectangle((0, 276, W, H), fill=(20, 16, 38, 255))
     mid.save(out / "bg_mid.png")
 
-    # tile.png (32x32 seamless đường năng lượng vàng-tím)
-    tile = Image.new("RGBA", (32, 32), (28, 16, 52, 255))
+    # tile.png (32x32 seamless: mặt đường trên sáng sắc nét, phần đáy tối trầm để thanh Skill/FEVER nổi 100%)
+    tile = Image.new("RGBA", (32, 32), (22, 18, 40, 255))
     dt = ImageDraw.Draw(tile)
-    dt.rectangle((0, 0, 31, 4), fill=(255, 198, 72, 255))
-    dt.rectangle((0, 5, 31, 7), fill=(165, 78, 240, 255))
-    dt.line([(0, 16), (12, 16), (16, 20), (31, 20)], fill=(195, 105, 255, 220), width=2)
-    dt.rectangle((6, 24, 12, 28), fill=(255, 210, 95, 220))
-    dt.rectangle((22, 10, 27, 14), fill=(115, 225, 255, 210))
+    dt.rectangle((0, 0, 31, 3), fill=(235, 188, 72, 255))   # Mép đường vàng sắc nét
+    dt.rectangle((0, 4, 31, 5), fill=(118, 72, 178, 255))   # Viền tím dưới mép
+    dt.rectangle((0, 6, 31, 31), fill=(22, 18, 40, 255))    # Thân đá tối dịu
+    # Vân gạch đá tối tinh tế (không chói mắt)
+    dt.line([(0, 14), (31, 14)], fill=(34, 28, 60, 255), width=1)
+    dt.line([(15, 6), (15, 14)], fill=(34, 28, 60, 255), width=1)
+    dt.line([(0, 24), (31, 24)], fill=(30, 24, 54, 255), width=1)
+    dt.line([(7, 14), (7, 24)], fill=(30, 24, 54, 255), width=1)
+    dt.line([(23, 14), (23, 24)], fill=(30, 24, 54, 255), width=1)
     tile.save(out / "tile.png")
 
-    # ground_1: Tháp tinh thể Hư Không
-    g1 = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
-    dg = ImageDraw.Draw(g1)
-    dg.polygon([(48, 8), (24, 92), (72, 92)], fill=(122, 52, 205, 255))
-    dg.polygon([(48, 8), (32, 92), (48, 92)], fill=(195, 115, 255, 255))
-    dg.line([(48, 18), (48, 86)], fill=(255, 220, 95, 255), width=4)
-    _add_pixel_outline(g1, (22, 10, 38, 255)).save(out / "ground_1.png")
+    # ground_1: Tinh thể gai nhọn Hư Không (pixel-art 24x24 -> 96x96 NEAREST)
+    s1 = Image.new("RGBA", (24, 24), (0, 0, 0, 0))
+    dg = ImageDraw.Draw(s1)
+    dg.polygon([(12, 2), (6, 22), (18, 22)], fill=(142, 66, 228, 255))
+    dg.polygon([(12, 2), (7, 22), (12, 22)], fill=(198, 128, 255, 255))
+    dg.polygon([(5, 11), (2, 22), (8, 22)], fill=(112, 48, 190, 255))
+    dg.polygon([(19, 12), (16, 22), (22, 22)], fill=(102, 42, 175, 255))
+    dg.line([(12, 5), (12, 20)], fill=(255, 224, 110, 255), width=1)
+    _upscale_pixel_art(s1, (96, 96)).save(out / "ground_1.png")
 
-    # ground_2: Mảnh Thiên Thạch Nứt Vàng
-    g2 = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
-    dg = ImageDraw.Draw(g2)
-    dg.polygon([(18, 92), (14, 48), (42, 20), (76, 36), (82, 92)], fill=(58, 36, 86, 255))
-    dg.line([(36, 34), (48, 56), (38, 84)], fill=(255, 195, 65, 255), width=4)
-    dg.line([(48, 56), (70, 52)], fill=(255, 235, 130, 255), width=3)
-    _add_pixel_outline(g2, (20, 10, 34, 255)).save(out / "ground_2.png")
+    # ground_2: Khối đá thiên thạch nứt vàng góc cạnh (24x24 -> 96x96 NEAREST)
+    s2 = Image.new("RGBA", (24, 24), (0, 0, 0, 0))
+    dg = ImageDraw.Draw(s2)
+    dg.polygon([(4, 22), (3, 12), (9, 5), (17, 7), (21, 14), (20, 22)], fill=(66, 48, 92, 255))
+    dg.polygon([(9, 5), (4, 12), (10, 14), (15, 7)], fill=(96, 74, 128, 255))
+    dg.line([(9, 7), (12, 13), (9, 20)], fill=(255, 198, 68, 255), width=1)
+    dg.line([(12, 13), (18, 12)], fill=(255, 232, 132, 255), width=1)
+    _upscale_pixel_art(s2, (96, 96)).save(out / "ground_2.png")
 
-    # ground_3: Cột Đồng Hồ Cổ Vỡ
-    g3 = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
-    dg = ImageDraw.Draw(g3)
-    dg.rectangle((26, 20, 70, 92), fill=(72, 48, 112, 255))
-    dg.ellipse((30, 26, 66, 62), fill=(255, 205, 78, 255))
-    dg.ellipse((35, 31, 61, 57), fill=(32, 18, 58, 255))
-    dg.line([(48, 44), (48, 34)], fill=(255, 235, 140, 255), width=3)
-    dg.line([(48, 44), (56, 48)], fill=(125, 235, 255, 255), width=3)
-    _add_pixel_outline(g3, (20, 10, 34, 255)).save(out / "ground_3.png")
+    # ground_3: Trụ đá cổ tự sắc cạnh (24x24 -> 96x96 NEAREST)
+    s3 = Image.new("RGBA", (24, 24), (0, 0, 0, 0))
+    dg = ImageDraw.Draw(s3)
+    dg.rectangle((6, 5, 18, 22), fill=(76, 58, 114, 255))
+    dg.rectangle((5, 4, 19, 7), fill=(112, 88, 158, 255))
+    dg.rectangle((4, 19, 20, 22), fill=(58, 42, 92, 255))
+    # Khắc rune hình thoi sáng vàng (sắc nét, không vẽ hình tròn)
+    dg.polygon([(12, 9), (9, 13), (12, 17), (15, 13)], fill=(255, 208, 72, 255))
+    dg.point((12, 13), fill=(255, 250, 220, 255))
+    _upscale_pixel_art(s3, (96, 96)).save(out / "ground_3.png")
 
-    # special: Void Rift Pillar (80x96)
-    sp = Image.new("RGBA", (80, 96), (0, 0, 0, 0))
+    # special: Tháp Obelisk Hư Không sắc cạnh (20x24 -> 80x96 NEAREST)
+    sp = Image.new("RGBA", (20, 24), (0, 0, 0, 0))
     ds = ImageDraw.Draw(sp)
-    ds.ellipse((18, 10, 62, 90), fill=(155, 58, 235, 255))
-    ds.ellipse((26, 18, 54, 82), fill=(255, 195, 75, 255))
-    ds.ellipse((34, 26, 46, 74), fill=(255, 250, 220, 255))
-    _add_pixel_outline(sp, (26, 10, 44, 255)).save(out / "special.png")
+    ds.polygon([(10, 2), (5, 7), (4, 22), (16, 22), (15, 7)], fill=(64, 42, 102, 255))
+    ds.polygon([(10, 2), (5, 7), (10, 22)], fill=(92, 64, 138, 255))
+    ds.polygon([(10, 6), (7, 11), (10, 16), (13, 11)], fill=(255, 205, 68, 255))
+    ds.line([(10, 8), (10, 14)], fill=(255, 250, 215, 255), width=1)
+    ds.rectangle((3, 20, 17, 22), fill=(185, 95, 255, 255))
+    _upscale_pixel_art(sp, (80, 96)).save(out / "special.png")
 
-    # aerial_1..6: Mắt Hư Không Bay (Void Sentinel, 68x68, strictly y: 12..39)
+    # aerial_1..6: Dơi/Drone Hư Không góc cạnh sắc nét (17x17 -> 68x68 NEAREST, STRICT y: 12..39 -> pixel y: 3..9!)
     for idx in range(1, 7):
-        im = Image.new("RGBA", (68, 68), (0, 0, 0, 0))
-        da = ImageDraw.Draw(im)
-        wing = (-6, -2, 3, 6, 3, -2)[idx - 1]
-        da.polygon([(26, 25), (56, max(12, min(38, 24 + wing))), (46, 33)], fill=(185, 85, 255, 255))
-        da.ellipse((14, 16, 40, 37), fill=(48, 24, 82, 255))
-        da.ellipse((18, 19, 36, 34), fill=(255, 195, 65, 255))
-        da.ellipse((22, 22, 30, 31), fill=(28, 12, 46, 255))
-        da.point((24, 24), fill=(255, 255, 255, 255))
-        _add_pixel_outline(im, (18, 8, 34, 255)).save(out / f"aerial_{idx}.png")
-    print("[OK] Generated Map 6: void_core")
+        sm = Image.new("RGBA", (17, 17), (0, 0, 0, 0))
+        da = ImageDraw.Draw(sm)
+        wing_dy = (-1, 0, 1, 1, 0, -1)[idx - 1]
+        # Cánh sắc nhọn góc cạnh phía sau
+        da.polygon([(7, 6), (14, max(4, min(8, 5 + wing_dy))), (12, 8)], fill=(178, 86, 248, 255))
+        da.polygon([(8, 6), (13, max(4, min(8, 5 + wing_dy))), (10, 7)], fill=(224, 152, 255, 255))
+        # Thân giáp góc cạnh hướng sang trái
+        da.polygon([(2, 6), (5, 4), (10, 4), (11, 7), (9, 8), (5, 8)], fill=(54, 34, 88, 255))
+        da.rectangle((4, 5, 7, 6), fill=(255, 212, 68, 255))  # Kính ngắm vàng sắc nét
+        da.point((4, 5), fill=(255, 250, 220, 255))
+        _upscale_pixel_art(sm, (68, 68)).save(out / f"aerial_{idx}.png")
+    print("[OK] Regenerated crisp pixel-art Map 6: void_core")
 
 
 # ==================== 2. 2 NEW HERO SKINS (32x32) ====================
 
 def _draw_thunder_wolf_frame(anim: str, idx: int) -> Image.Image:
-    """Sói Lôi Thần Cyber (32x32): lông xanh-chàm, bờm sét vàng, mắt cyan phát sáng, đuôi tia chớp."""
     im = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     fur = (44, 62, 118, 255)
@@ -207,11 +213,10 @@ def _draw_thunder_wolf_frame(anim: str, idx: int) -> Image.Image:
     eye = (80, 245, 255, 255)
 
     if anim == "bow":
-        # Tư thế sói lao điện sát đất (y: 12..27)
-        d.polygon([(2, 18), (9, 14), (7, 20), (13, 19), (6, 24)], fill=bolt)  # Đuôi sét
-        d.rounded_rectangle((9, 16, 24, 25), radius=3, fill=fur)
+        d.polygon([(2, 18), (9, 14), (7, 20), (13, 19), (6, 24)], fill=bolt)
+        d.rectangle((9, 16, 24, 25), fill=fur)
         d.rectangle((11, 16, 20, 19), fill=bolt)
-        d.rounded_rectangle((17, 13, 29, 22), radius=3, fill=fur)
+        d.rectangle((17, 13, 29, 22), fill=fur)
         d.polygon([(18, 13), (20, 9), (23, 13)], fill=fur_hi)
         d.rectangle((22, 16, 26, 18), fill=eye)
         s = (idx % 2) * 3
@@ -220,19 +225,16 @@ def _draw_thunder_wolf_frame(anim: str, idx: int) -> Image.Image:
         return _add_pixel_outline(im, (14, 18, 38, 255))
 
     bob = -1 if (anim == "move" and idx in (1, 4)) else (-2 if anim == "jump" else (1 if anim == "idle" and idx == 1 else 0))
-    # Đuôi tia sét sau lưng
     d.polygon([(9, 20 + bob), (3, 15 + bob), (6, 20 + bob), (2, 24 + bob), (10, 22 + bob)], fill=bolt)
-    # Thân sói + giáp ngực sét
-    d.rounded_rectangle((10, 15 + bob, 22, 24 + bob), radius=3, fill=fur)
+    d.rectangle((10, 15 + bob, 22, 24 + bob), fill=fur)
     d.polygon([(11, 15 + bob), (15, 19 + bob), (19, 15 + bob)], fill=bolt)
     d.rectangle((14, 16 + bob, 18, 18 + bob), fill=bolt_hi)
-    # Đầu sói có tai nhọn + bờm tia chớp
-    d.rounded_rectangle((11, 6 + bob, 25, 16 + bob), radius=3, fill=fur)
+    d.rectangle((11, 6 + bob, 25, 16 + bob), fill=fur)
     d.polygon([(12, 7 + bob), (13, 2 + bob), (16, 7 + bob)], fill=fur_hi)
     d.polygon([(19, 7 + bob), (22, 2 + bob), (23, 7 + bob)], fill=fur_hi)
-    d.polygon([(10, 9 + bob), (7, 12 + bob), (11, 13 + bob)], fill=bolt)  # Bờm sét
+    d.polygon([(10, 9 + bob), (7, 12 + bob), (11, 13 + bob)], fill=bolt)
     d.rectangle((18, 10 + bob, 23, 12 + bob), fill=eye)
-    d.rectangle((22, 13 + bob, 26, 15 + bob), fill=fur_hi)  # Mõm sói
+    d.rectangle((22, 13 + bob, 26, 15 + bob), fill=fur_hi)
     if anim == "move":
         stride = (-3, -1, 2, 3, 1, -2)[idx % 6]
         d.rectangle((11 + stride, 24, 15 + stride, 27), fill=fur_hi)
@@ -244,7 +246,6 @@ def _draw_thunder_wolf_frame(anim: str, idx: int) -> Image.Image:
 
 
 def _draw_cosmic_rex_frame(anim: str, idx: int) -> Image.Image:
-    """Khủng Long Hoàng Kim Vũ Trụ (32x32): giáp vàng kim, áo choàng tinh vân tím, lõi sao trắng sáng."""
     im = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     gold = (248, 192, 54, 255)
@@ -255,25 +256,22 @@ def _draw_cosmic_rex_frame(anim: str, idx: int) -> Image.Image:
     if anim == "bow":
         wave = idx % 2
         d.polygon([(3, 17 + wave), (13, 14), (13, 24), (4, 24 + wave)], fill=cosmos)
-        d.rounded_rectangle((10, 15, 27, 25), radius=4, fill=gold)
+        d.rectangle((10, 15, 27, 25), fill=gold)
         d.rectangle((13, 16, 24, 18), fill=gold_hi)
         d.rectangle((21, 18, 25, 20), fill=star)
-        d.polygon([(14, 15), (16, 11), (19, 15), (21, 11), (23, 15)], fill=gold_hi)  # Vương miện sao
+        d.polygon([(14, 15), (16, 11), (19, 15), (21, 11), (23, 15)], fill=gold_hi)
         d.rectangle((12, 24, 16, 27), fill=gold)
         d.rectangle((20, 24, 24, 27), fill=gold)
         return _add_pixel_outline(im, (38, 20, 56, 255))
 
     bob = -1 if (anim == "move" and idx in (1, 4)) else (-2 if anim == "jump" else (1 if anim == "idle" and idx == 1 else 0))
     wave = (idx % 3) - 1
-    # Áo choàng tinh vân tím có đốm sao bay phía sau
     d.polygon([(12, 14 + bob), (3, 16 + bob + wave), (4, 25 + bob + wave), (13, 23 + bob)], fill=cosmos)
     d.point((6, 19 + bob + wave), fill=gold_hi)
     d.point((9, 22 + bob + wave), fill=star)
-    # Thân khủng long hoàng kim + lõi sao
-    d.rounded_rectangle((10, 14 + bob, 23, 24 + bob), radius=3, fill=gold)
+    d.rectangle((10, 14 + bob, 23, 24 + bob), fill=gold)
     d.rectangle((15, 17 + bob, 19, 21 + bob), fill=star)
-    # Đầu khủng long hoàng kim + mào vương miện
-    d.rounded_rectangle((11, 6 + bob, 26, 15 + bob), radius=3, fill=gold)
+    d.rectangle((11, 6 + bob, 26, 15 + bob), fill=gold)
     d.rectangle((12, 7 + bob, 24, 9 + bob), fill=gold_hi)
     d.polygon([(13, 6 + bob), (15, 2 + bob), (17, 6 + bob), (19, 2 + bob), (21, 6 + bob)], fill=gold_hi)
     d.rectangle((19, 9 + bob, 23, 12 + bob), fill=star)
@@ -302,125 +300,217 @@ def generate_v3_skins() -> None:
         print(f"[OK] Generated v3 hero skin '{skin_id}'")
 
 
-# ==================== 3. 3 NEW ITEMS (snake_case) ====================
+# ==================== 3. 3 NEW ITEMS (CRISP PIXEL-ART 16x16 -> 64x64) ====================
 
 def generate_v3_items() -> None:
     items_dir = IMG_DIR / "items"
     items_dir.mkdir(parents=True, exist_ok=True)
 
-    # energy_orb.png
-    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    # energy_orb.png: Viên pha lê sét bát giác sắc nét (16x16 -> 64x64)
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.ellipse((8, 8, 56, 56), fill=(115, 65, 245, 255))
-    d.ellipse((14, 14, 50, 50), fill=(70, 230, 255, 255))
-    d.ellipse((22, 22, 42, 42), fill=(235, 252, 255, 255))
-    d.polygon([(34, 12), (24, 34), (33, 34), (29, 52), (42, 28), (33, 28)], fill=(255, 230, 80, 255))
-    _add_pixel_outline(im, (22, 16, 52, 255)).save(items_dir / "energy_orb.png")
+    d.polygon([(8, 1), (14, 5), (14, 11), (8, 15), (2, 11), (2, 5)], fill=(58, 178, 245, 255))
+    d.polygon([(8, 2), (12, 5), (12, 11), (8, 14), (4, 11), (4, 5)], fill=(108, 234, 255, 255))
+    d.polygon([(9, 3), (5, 8), (8, 8), (7, 13), (11, 7), (8, 7)], fill=(255, 232, 72, 255))
+    _upscale_pixel_art(im, (64, 64), (16, 18, 42, 255)).save(items_dir / "energy_orb.png")
 
-    # heart.png
-    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    # heart.png: Trái tim pixel-art sắc nét (16x16 -> 64x64)
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.ellipse((10, 12, 34, 36), fill=(238, 48, 78, 255))
-    d.ellipse((30, 12, 54, 36), fill=(238, 48, 78, 255))
-    d.polygon([(11, 26), (53, 26), (32, 54)], fill=(238, 48, 78, 255))
-    d.ellipse((16, 17, 25, 25), fill=(255, 175, 195, 255))
-    _add_pixel_outline(im, (52, 12, 24, 255)).save(items_dir / "heart.png")
+    px = [
+        (3, 3, 6, 6), (10, 3, 13, 6),
+        (2, 4, 14, 8), (3, 9, 13, 10), (5, 11, 11, 12), (7, 13, 9, 14),
+    ]
+    for box in px:
+        d.rectangle(box, fill=(232, 46, 74, 255))
+    d.rectangle((4, 4, 5, 6), fill=(255, 168, 188, 255))
+    _upscale_pixel_art(im, (64, 64), (48, 12, 22, 255)).save(items_dir / "heart.png")
 
-    # fever_star.png
-    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    # fever_star.png: Ngôi sao vàng pixel-art sắc nét (16x16 -> 64x64)
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     pts = []
     for i in range(10):
         ang = -math.pi / 2 + i * (math.pi / 5)
-        r = 26 if i % 2 == 0 else 11
-        pts.append((32 + int(math.cos(ang) * r), 32 + int(math.sin(ang) * r)))
-    d.polygon(pts, fill=(255, 212, 56, 255))
-    inner = [(32 + int((x - 32) * 0.55), 32 + int((y - 32) * 0.55)) for x, y in pts]
-    d.polygon(inner, fill=(255, 248, 175, 255))
-    _add_pixel_outline(im, (72, 36, 14, 255)).save(items_dir / "fever_star.png")
-    print("[OK] Generated 3 v3 items: energy_orb.png, heart.png, fever_star.png")
+        r = 6.8 if i % 2 == 0 else 3.0
+        pts.append((8 + round(math.cos(ang) * r), 8 + round(math.sin(ang) * r)))
+    d.polygon(pts, fill=(255, 206, 48, 255))
+    d.rectangle((7, 6, 9, 9), fill=(255, 248, 188, 255))
+    _upscale_pixel_art(im, (64, 64), (62, 32, 12, 255)).save(items_dir / "fever_star.png")
+    print("[OK] Generated crisp pixel-art items: energy_orb.png, heart.png, fever_star.png")
 
 
-# ==================== 4. 6 BOSSES (4 frames x 140x140 each) ====================
+# ==================== 4. 6 CRISP PIXEL-ART BOSSES (35x35 -> 140x140 NEAREST 4x) ====================
 
 def _draw_boss_frame(boss_id: str, idx: int, enraged: bool) -> Image.Image:
-    im = Image.new("RGBA", (140, 140), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    bob = (-5, 0, 5, 0)[idx % 4]
-    wing = (-16, -4, 14, -4)[idx % 4]
-    eye_col = (255, 55, 55, 255) if enraged else (255, 235, 85, 255)
+    """Vẽ 6 Boss phong cách pixel-art giáp chiến sắc nét (35x35 -> 140x140 NEAREST, KHÔNG bóng bóng!)."""
+    sm = Image.new("RGBA", (35, 35), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sm)
+    bob = (-1, 0, 1, 0)[idx % 4]
+    wing = (-4, -1, 3, -1)[idx % 4]
+    eye_col = (255, 58, 68, 255) if enraged else (255, 238, 92, 255)
 
     if boss_id == "storm_roc":
-        body = (195, 72, 65, 255) if enraged else (42, 158, 92, 255)
-        hi = (255, 195, 85, 255)
-        d.polygon([(62, 66 + bob), (128, 34 + bob + wing), (118, 78 + bob + wing // 2)], fill=body)
-        d.polygon([(52, 62 + bob), (110, 26 + bob + wing), (100, 62 + bob)], fill=hi)
-        d.ellipse((28, 46 + bob, 98, 98 + bob), fill=body)
-        d.ellipse((18, 38 + bob, 60, 76 + bob), fill=(238, 246, 232, 255))
-        d.polygon([(6, 56 + bob), (24, 48 + bob), (24, 66 + bob)], fill=(255, 195, 45, 255))
-        d.rectangle((26, 48 + bob, 38, 58 + bob), fill=eye_col)
+        # ĐẠI BÀNG CHIẾN GIÁP STORM ROC (cánh lông nhọn, mỏ vàng khoằm, giáp ngực kim loại)
+        feather = (182, 48, 56, 255) if enraged else (34, 134, 86, 255)
+        feather_hi = (242, 118, 72, 255) if enraged else (84, 198, 126, 255)
+        gold = (248, 196, 58, 255)
+        head_c = (232, 238, 245, 255)
+        # Cánh lớn sắc cạnh vỗ theo nhịp
+        d.polygon([(14, 16 + bob), (32, 6 + bob + wing), (31, 14 + bob + wing), (22, 21 + bob)], fill=feather)
+        d.polygon([(15, 15 + bob), (29, 7 + bob + wing), (25, 13 + bob + wing)], fill=feather_hi)
+        # Lông đuôi xòe nhọn
+        d.polygon([(22, 21 + bob), (32, 20 + bob), (29, 26 + bob), (20, 24 + bob)], fill=feather)
+        # Thân + giáp ngực vàng
+        d.polygon([(10, 13 + bob), (23, 14 + bob), (24, 23 + bob), (12, 24 + bob)], fill=feather)
+        d.rectangle((12, 16 + bob, 18, 22 + bob), fill=gold)
+        # Đầu đại bàng & mào sừng
+        d.rectangle((6, 9 + bob, 15, 16 + bob), fill=head_c)
+        d.polygon([(11, 9 + bob), (16, 5 + bob), (15, 10 + bob)], fill=gold)
+        # Mỏ khoằm sắc bén
+        d.polygon([(2, 13 + bob), (7, 11 + bob), (7, 16 + bob), (4, 16 + bob)], fill=gold)
+        # Mắt dữ + lông mày nghiêng
+        d.rectangle((8, 11 + bob, 11, 13 + bob), fill=(22, 16, 28, 255))
+        d.rectangle((8, 12 + bob, 10, 13 + bob), fill=eye_col)
+        # Móng vuốt thép dưới chân
+        d.line([(13, 24 + bob), (10, 29 + bob)], fill=gold, width=2)
+        d.line([(18, 24 + bob), (16, 29 + bob)], fill=gold, width=2)
 
     elif boss_id == "pharaoh_scorp":
-        shell = (225, 92, 48, 255) if enraged else (218, 162, 58, 255)
-        dark = (118, 64, 28, 255)
-        # Đuôi bọ cạp cong phía trên + nọc phát sáng
-        d.arc((44, 12 + bob, 126, 98 + bob), 240, 60, fill=shell, width=16)
-        d.polygon([(46, 24 + bob), (22, 34 + bob), (50, 40 + bob)], fill=(255, 80, 55, 255))
-        # Thân giáp & càng lớn
-        d.rounded_rectangle((32, 62 + bob, 118, 114 + bob), radius=20, fill=shell)
-        d.rounded_rectangle((46, 72 + bob, 108, 92 + bob), radius=8, fill=dark)
-        d.ellipse((8, 74 + bob, 46, 106 + bob), fill=shell)
-        d.rectangle((38, 74 + bob, 50, 84 + bob), fill=eye_col)
+        # BỌ CẠP PHARAOH GIÁP VÀNG (mũ Pharaoh sọc, đuôi đốt móc nọc, 2 càng chiến)
+        gold = (224, 86, 44, 255) if enraged else (218, 164, 52, 255)
+        gold_hi = (255, 180, 96, 255) if enraged else (255, 224, 112, 255)
+        dark = (52, 42, 74, 255)
+        venom = (255, 62, 78, 255) if enraged else (72, 242, 165, 255)
+        # Đuôi bọ cạp đốt giáp cong trên đỉnh
+        for sx, sy in ((27, 20), (29, 14), (27, 9), (22, 6), (16, 6)):
+            d.rectangle((sx - 2, sy - 2 + bob, sx + 2, sy + 2 + bob), fill=gold)
+            d.point((sx, sy - 1 + bob), fill=gold_hi)
+        # Mũi kim nọc độc sắc nhọn chỉ về phía Hero
+        d.polygon([(14, 5 + bob), (7, 8 + bob), (14, 10 + bob)], fill=venom)
+        # Thân giáp đen-vàng phân đốt
+        d.polygon([(10, 17 + bob), (27, 16 + bob), (29, 26 + bob), (10, 26 + bob)], fill=dark)
+        for rx in (13, 18, 23):
+            d.rectangle((rx, 17 + bob, rx + 3, 24 + bob), fill=gold)
+        # Mũ Pharaoh sọc trước đầu
+        d.polygon([(9, 14 + bob), (16, 11 + bob), (17, 22 + bob), (8, 21 + bob)], fill=gold)
+        d.line([(10, 15 + bob), (16, 15 + bob)], fill=dark, width=1)
+        d.line([(10, 18 + bob), (16, 18 + bob)], fill=dark, width=1)
+        d.rectangle((10, 16 + bob, 13, 18 + bob), fill=eye_col)
+        # Càng chiến khổng lồ có răng cưa phía trước
+        d.polygon([(2, 18 + bob), (9, 19 + bob), (10, 26 + bob), (3, 27 + bob), (6, 23 + bob)], fill=gold_hi)
+        # Chân bọ cạp
+        for lx in (13, 18, 23, 27):
+            d.line([(lx, 26 + bob), (lx - 2, 30 + bob)], fill=gold, width=2)
 
     elif boss_id == "magma_wyrm":
-        scale = (255, 72, 32, 255) if enraged else (152, 36, 38, 255)
-        lava = (255, 195, 52, 255)
-        d.polygon([(60, 60 + bob), (132, 22 + bob + wing), (118, 84 + bob)], fill=(235, 95, 32, 255))
-        d.rounded_rectangle((22, 38 + bob, 106, 102 + bob), radius=22, fill=scale)
-        d.polygon([(38, 38 + bob), (52, 12 + bob), (66, 38 + bob)], fill=lava)
-        d.polygon([(66, 38 + bob), (82, 16 + bob), (94, 38 + bob)], fill=lava)
-        d.rectangle((14, 72 + bob, 58, 92 + bob), fill=lava)
-        d.rectangle((32, 54 + bob, 48, 64 + bob), fill=eye_col)
+        # RỒNG NHAM THẠCH MAGMA WYRM (đầu rồng sừng nhọn, hàm răng lửa, cánh đá núi lửa)
+        rock = (96, 26, 30, 255) if enraged else (58, 34, 46, 255)
+        rock_hi = (158, 48, 42, 255) if enraged else (96, 56, 72, 255)
+        lava = (255, 206, 54, 255)
+        fire = (255, 88, 32, 255)
+        # Cánh rồng góc cạnh rực lửa
+        d.polygon([(16, 15 + bob), (32, 4 + bob + wing), (30, 17 + bob + wing // 2), (22, 22 + bob)], fill=fire)
+        d.polygon([(16, 15 + bob), (31, 5 + bob + wing), (24, 13 + bob + wing // 2)], fill=rock_hi)
+        # Thân rồng phủ vảy đá & gai sống lưng
+        d.polygon([(11, 13 + bob), (25, 13 + bob), (27, 26 + bob), (13, 26 + bob)], fill=rock)
+        for sx in (15, 19, 23):
+            d.polygon([(sx, 13 + bob), (sx + 2, 7 + bob), (sx + 4, 13 + bob)], fill=lava)
+        # Đầu rồng góc cạnh + sừng lớn
+        d.polygon([(3, 11 + bob), (14, 9 + bob), (16, 18 + bob), (4, 18 + bob)], fill=rock_hi)
+        d.polygon([(11, 9 + bob), (18, 3 + bob), (15, 11 + bob)], fill=lava)
+        # Hàm dưới há rộng phun lửa + răng nanh trắng
+        d.polygon([(4, 20 + bob), (15, 19 + bob), (15, 24 + bob), (6, 24 + bob)], fill=rock)
+        d.rectangle((5, 18 + bob, 13, 20 + bob), fill=fire)
+        for tx in (5, 8, 11):
+            d.point((tx, 18 + bob), fill=(255, 250, 235, 255))
+            d.point((tx + 1, 20 + bob), fill=(255, 250, 235, 255))
+        # Mắt rực cháy + vết nứt nham thạch trên thân
+        d.rectangle((7, 13 + bob, 11, 15 + bob), fill=eye_col)
+        d.line([(16, 17 + bob), (21, 21 + bob), (18, 25 + bob)], fill=lava, width=1)
 
     elif boss_id == "frost_titan":
-        ice = (165, 95, 255, 255) if enraged else (92, 198, 245, 255)
-        hi = (225, 248, 255, 255)
-        d.polygon([(70, 14 + bob), (30, 56 + bob), (26, 120 + bob), (114, 120 + bob), (110, 56 + bob)], fill=ice)
-        d.polygon([(70, 14 + bob), (36, 56 + bob), (70, 116 + bob)], fill=hi)
-        d.polygon([(70, 62 + bob), (52, 82 + bob), (70, 102 + bob), (88, 82 + bob)], fill=eye_col)
-        d.rectangle((42, 46 + bob, 58, 56 + bob), fill=eye_col)
-        d.rectangle((72, 46 + bob, 88, 56 + bob), fill=eye_col)
+        # KHỔNG LỒ BĂNG FROST TITAN (golem pha lê góc cạnh, vương miện băng, vai giáp lớn)
+        ice = (138, 72, 235, 255) if enraged else (56, 158, 218, 255)
+        ice_hi = (212, 165, 255, 255) if enraged else (165, 236, 255, 255)
+        ice_dk = (76, 36, 136, 255) if enraged else (32, 92, 148, 255)
+        # Vương miện tinh thể nhọn 3 đỉnh
+        d.polygon([(17, 2 + bob), (13, 10 + bob), (21, 10 + bob)], fill=ice_hi)
+        d.polygon([(11, 5 + bob), (9, 11 + bob), (14, 11 + bob)], fill=ice)
+        d.polygon([(23, 5 + bob), (20, 11 + bob), (25, 11 + bob)], fill=ice)
+        # Vai giáp băng khổng lồ góc cạnh
+        d.polygon([(4, 13 + bob), (11, 10 + bob), (12, 22 + bob), (5, 21 + bob)], fill=ice_hi)
+        d.polygon([(23, 10 + bob), (30, 13 + bob), (29, 21 + bob), (22, 22 + bob)], fill=ice_dk)
+        # Thân hình lục giác sắc nét
+        d.polygon([(10, 10 + bob), (24, 10 + bob), (26, 23 + bob), (17, 31 + bob), (8, 23 + bob)], fill=ice)
+        d.polygon([(10, 10 + bob), (17, 10 + bob), (17, 30 + bob), (8, 23 + bob)], fill=ice_hi)
+        # Khe mắt lạnh lẽo + lõi tinh thể ngực
+        d.rectangle((11, 13 + bob, 15, 15 + bob), fill=(20, 22, 40, 255))
+        d.rectangle((19, 13 + bob, 23, 15 + bob), fill=(20, 22, 40, 255))
+        d.rectangle((12, 14 + bob, 14, 15 + bob), fill=eye_col)
+        d.rectangle((20, 14 + bob, 22, 15 + bob), fill=eye_col)
+        d.polygon([(17, 18 + bob), (13, 22 + bob), (17, 26 + bob), (21, 22 + bob)], fill=eye_col)
+        d.point((17, 22 + bob), fill=(255, 255, 255, 255))
 
     elif boss_id == "omega_99":
-        hull = (95, 32, 128, 255) if enraged else (48, 58, 98, 255)
-        neon = (255, 65, 165, 255) if enraged else (65, 245, 255, 255)
-        d.rounded_rectangle((22, 26 + bob, 118, 114 + bob), radius=18, fill=hull)
-        d.rounded_rectangle((28, 32 + bob, 112, 108 + bob), radius=14, outline=neon, width=4)
-        # Mắt quét khổng lồ
-        d.ellipse((34, 48 + bob, 78, 92 + bob), fill=(20, 16, 36, 255))
-        d.ellipse((42, 56 + bob, 70, 84 + bob), fill=(255, 50, 95, 255))
-        d.ellipse((49, 63 + bob, 63, 77 + bob), fill=(255, 235, 245, 255))
-        # Pháo plasma 2 bên
-        d.rectangle((10, 36 + bob, 32, 50 + bob), fill=neon)
-        d.rectangle((10, 90 + bob, 32, 104 + bob), fill=neon)
+        # CHIẾN GIÁP CYBER OMEGA-99 (phi thuyền chiến đấu góc cạnh, 2 nòng pháo railgun, visor laser)
+        hull = (86, 36, 118, 255) if enraged else (46, 56, 86, 255)
+        hull_hi = (146, 68, 178, 255) if enraged else (88, 106, 152, 255)
+        neon = (255, 62, 158, 255) if enraged else (58, 235, 255, 255)
+        # Cánh tàng hình trên & dưới
+        d.polygon([(14, 11 + bob), (29, 4 + bob), (31, 11 + bob), (20, 14 + bob)], fill=hull_hi)
+        d.polygon([(14, 24 + bob), (29, 31 + bob), (31, 24 + bob), (20, 21 + bob)], fill=hull)
+        # Thân bọc thép bát giác sắc nét
+        d.polygon([(7, 13 + bob), (13, 9 + bob), (27, 10 + bob), (30, 17 + bob), (27, 25 + bob), (13, 26 + bob), (7, 22 + bob)], fill=hull)
+        d.polygon([(13, 9 + bob), (27, 10 + bob), (29, 15 + bob), (8, 15 + bob)], fill=hull_hi)
+        # Khe kính visor quét laser
+        d.rectangle((8, 15 + bob, 21, 20 + bob), fill=(16, 14, 28, 255))
+        d.rectangle((9, 16 + bob, 19, 19 + bob), fill=neon)
+        d.rectangle((10, 17 + bob, 15, 18 + bob), fill=(255, 255, 255, 255))
+        # Hai nòng pháo railgun nhô ra phía trước
+        d.rectangle((2, 11 + bob, 11, 13 + bob), fill=hull_hi)
+        d.rectangle((2, 11 + bob, 4, 13 + bob), fill=neon)
+        d.rectangle((2, 22 + bob, 11, 24 + bob), fill=hull_hi)
+        d.rectangle((2, 22 + bob, 4, 24 + bob), fill=neon)
+        # Phản lực phía sau
+        jet = 3 + (idx % 2) * 2
+        d.polygon([(30, 15 + bob), (30 + min(4, jet), 17 + bob), (30, 20 + bob)], fill=neon)
 
-    else:  # chrono_rex (Final Boss!)
-        armor = (168, 38, 132, 255) if enraged else (58, 28, 108, 255)
-        gold = (255, 205, 68, 255)
-        core = (255, 85, 140, 255) if enraged else (95, 245, 255, 255)
-        # Vòng hào quang thời gian sau lưng Boss
-        d.ellipse((18, 14 + bob, 128, 124 + bob), outline=gold, width=5)
-        # Đầu & thân Mecha-Dino Khổng Lồ hướng sang trái
-        d.rounded_rectangle((16, 34 + bob, 112, 92 + bob), radius=16, fill=armor)
-        d.rounded_rectangle((44, 72 + bob, 122, 126 + bob), radius=16, fill=armor)
-        # Vương miện sừng vàng
-        d.polygon([(36, 34 + bob), (50, 10 + bob), (64, 34 + bob), (82, 12 + bob), (96, 34 + bob)], fill=gold)
-        # Hàm năng lượng + mắt phát sáng
-        d.rectangle((16, 70 + bob, 64, 84 + bob), fill=gold)
-        d.rectangle((28, 48 + bob, 48, 60 + bob), fill=core)
-        d.ellipse((68, 86 + bob, 98, 114 + bob), fill=core)
+    else:  # chrono_rex (TRÙM CUỐI: HOÀNG ĐẾ KHỦNG LONG CƠ GIÁP CHRONO REX!)
+        armor = (132, 32, 92, 255) if enraged else (54, 34, 96, 255)
+        armor_hi = (196, 68, 138, 255) if enraged else (98, 66, 162, 255)
+        gold = (255, 204, 58, 255)
+        gold_hi = (255, 244, 168, 255)
+        core = (255, 72, 112, 255) if enraged else (72, 242, 255, 255)
 
-    return _add_pixel_outline(im, (18, 12, 28, 255))
+        # Cánh năng lượng / gai lưng hoàng kim phía sau
+        d.polygon([(20, 12 + bob), (32, 5 + bob + wing // 2), (28, 17 + bob)], fill=gold)
+        d.polygon([(22, 19 + bob), (33, 18 + bob), (27, 26 + bob)], fill=armor_hi)
+        # Thân khủng long cơ giáp uy vệ
+        d.polygon([(12, 17 + bob), (25, 15 + bob), (28, 29 + bob), (14, 30 + bob)], fill=armor)
+        d.polygon([(14, 17 + bob), (24, 16 + bob), (24, 23 + bob), (14, 23 + bob)], fill=armor_hi)
+        # Lõi Thời Không hình kim cương trước ngực
+        d.polygon([(18, 20 + bob), (15, 24 + bob), (18, 28 + bob), (21, 24 + bob)], fill=core)
+        d.point((18, 24 + bob), fill=(255, 255, 255, 255))
+        # Đầu T-Rex giáp sắc cạnh hướng sang trái
+        d.polygon([(3, 9 + bob), (19, 7 + bob), (22, 16 + bob), (3, 16 + bob)], fill=armor_hi)
+        d.rectangle((4, 9 + bob, 18, 11 + bob), fill=gold)
+        # Vương miện 3 sừng hoàng kim trên đỉnh đầu
+        d.polygon([(8, 8 + bob), (10, 2 + bob), (12, 8 + bob)], fill=gold_hi)
+        d.polygon([(13, 8 + bob), (16, 1 + bob), (18, 8 + bob)], fill=gold)
+        d.polygon([(19, 9 + bob), (23, 4 + bob), (22, 10 + bob)], fill=gold)
+        # Hàm dưới sắc nhọn + răng nanh trắng sáng
+        d.polygon([(4, 18 + bob), (17, 17 + bob), (17, 22 + bob), (6, 22 + bob)], fill=armor)
+        for tx in (5, 8, 11, 14):
+            d.point((tx, 16 + bob), fill=(255, 255, 255, 255))
+            d.point((tx + 1, 18 + bob), fill=(255, 255, 255, 255))
+        # Mắt chiến thần sắc lẹm
+        d.rectangle((7, 12 + bob, 12, 14 + bob), fill=(18, 12, 26, 255))
+        d.rectangle((8, 12 + bob, 11, 14 + bob), fill=core)
+        # Vuốt tay vàng sắc nhọn
+        d.polygon([(9, 24 + bob), (14, 24 + bob), (12, 28 + bob), (8, 27 + bob)], fill=gold)
+
+    return _upscale_pixel_art(sm, (140, 140), (16, 10, 24, 255))
 
 
 def generate_bosses() -> None:
@@ -430,84 +520,94 @@ def generate_bosses() -> None:
         bdir.mkdir(parents=True, exist_ok=True)
         _make_sheet([_draw_boss_frame(bid, i, False) for i in range(4)], bdir / "idle.png")
         _make_sheet([_draw_boss_frame(bid, i, True) for i in range(4)], bdir / "enraged.png")
-    print("[OK] Generated 6 Boss sprite sheets (idle + enraged)")
+    print("[OK] Regenerated 6 crisp pixel-art Bosses (idle + enraged)")
 
 
-# ==================== 5. BIOME HAZARD SPRITES ====================
+# ==================== 5. CRISP PIXEL-ART BIOME HAZARD SPRITES ====================
 
 def generate_hazards() -> None:
     hdir = IMG_DIR / "hazards"
     hdir.mkdir(parents=True, exist_ok=True)
 
-    # bounce_pad.png (Nấm lò xo 72x44)
-    im = Image.new("RGBA", (72, 44), (0, 0, 0, 0))
+    # bounce_pad.png (Nấm lò xo pixel-art 18x11 -> 72x44)
+    im = Image.new("RGBA", (18, 11), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rectangle((26, 22, 46, 42), fill=(238, 222, 186, 255))
-    d.pieslice((6, 4, 66, 42), 180, 360, fill=(235, 58, 72, 255))
-    for sx, sy in ((20, 12), (36, 8), (50, 14)):
-        d.ellipse((sx - 5, sy - 4, sx + 5, sy + 4), fill=(255, 245, 210, 255))
-    _add_pixel_outline(im, (38, 16, 20, 255)).save(hdir / "bounce_pad.png")
+    d.rectangle((6, 6, 11, 10), fill=(224, 206, 172, 255))
+    d.line([(6, 7), (11, 7)], fill=(145, 128, 102, 255), width=1)
+    d.line([(6, 9), (11, 9)], fill=(145, 128, 102, 255), width=1)
+    d.polygon([(1, 6), (3, 2), (14, 2), (16, 6)], fill=(228, 52, 68, 255))
+    d.rectangle((4, 3, 5, 4), fill=(255, 246, 215, 255))
+    d.rectangle((9, 2, 10, 3), fill=(255, 246, 215, 255))
+    d.rectangle((12, 4, 13, 5), fill=(255, 246, 215, 255))
+    _upscale_pixel_art(im, (72, 44), (34, 14, 18, 255)).save(hdir / "bounce_pad.png")
 
-    # quicksand.png (140x24)
-    im = Image.new("RGBA", (140, 24), (0, 0, 0, 0))
+    # quicksand.png (Hố cát lún 42x6 -> 168x24)
+    im = Image.new("RGBA", (42, 6), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((2, 4, 138, 22), radius=8, fill=(168, 108, 42, 245))
-    for x in range(12, 128, 24):
-        d.arc((x, 6, x + 20, 18), 0, 180, fill=(235, 182, 92, 255), width=2)
-    im.save(hdir / "quicksand.png")
+    d.rectangle((1, 1, 40, 5), fill=(176, 118, 46, 255))
+    d.rectangle((2, 1, 39, 2), fill=(228, 174, 88, 255))
+    for rx in range(5, 38, 8):
+        d.rectangle((rx, 3, rx + 3, 3), fill=(122, 74, 24, 255))
+    _upscale_pixel_art(im, (168, 24), (62, 34, 14, 255)).save(hdir / "quicksand.png")
 
-    # meteor.png (64x64)
-    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    # platform_lava.png (Cầu đá obsidian trên dung nham 56x7 -> 224x28)
+    im = Image.new("RGBA", (56, 7), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.polygon([(32, 4), (16, 36), (48, 36)], fill=(255, 120, 32, 235))
-    d.ellipse((14, 22, 50, 58), fill=(86, 44, 42, 255))
-    d.ellipse((20, 28, 44, 52), fill=(255, 185, 55, 255))
-    _add_pixel_outline(im, (42, 14, 14, 255)).save(hdir / "meteor.png")
+    d.rectangle((1, 1, 54, 5), fill=(68, 44, 56, 255))
+    d.rectangle((1, 1, 54, 2), fill=(248, 148, 54, 255))
+    for sx in range(6, 52, 10):
+        d.line([(sx, 3), (sx, 5)], fill=(255, 198, 72, 255), width=1)
+    _upscale_pixel_art(im, (224, 28), (24, 12, 18, 255)).save(hdir / "platform_lava.png")
 
-    # icicle.png (44x72)
-    im = Image.new("RGBA", (44, 72), (0, 0, 0, 0))
+    # platform_cyber.png (Đường ray thép neon 60x7 -> 240x28)
+    im = Image.new("RGBA", (60, 7), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.polygon([(8, 4), (36, 4), (22, 68)], fill=(125, 225, 255, 255))
-    d.polygon([(12, 4), (22, 4), (22, 64)], fill=(225, 250, 255, 255))
-    _add_pixel_outline(im, (28, 68, 112, 255)).save(hdir / "icicle.png")
+    d.rectangle((1, 1, 58, 5), fill=(42, 54, 92, 255))
+    d.rectangle((1, 1, 58, 2), fill=(72, 238, 255, 255))
+    for sx in range(6, 56, 10):
+        d.rectangle((sx, 3, sx + 4, 4), fill=(240, 88, 198, 255))
+    _upscale_pixel_art(im, (240, 28), (16, 20, 38, 255)).save(hdir / "platform_cyber.png")
 
-    # ice_boost.png (96x24)
-    im = Image.new("RGBA", (96, 24), (0, 0, 0, 0))
+    # meteor.png (Thiên thạch đá lửa góc cạnh 14x14 -> 56x56, KHÔNG hình tròn trơn!)
+    im = Image.new("RGBA", (14, 14), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((2, 4, 94, 22), radius=6, fill=(72, 195, 245, 240))
-    for cx in (18, 44, 70):
-        d.polygon([(cx, 7), (cx + 12, 13), (cx, 19), (cx + 5, 13)], fill=(245, 252, 255, 255))
-    im.save(hdir / "ice_boost.png")
+    d.polygon([(7, 1), (12, 4), (13, 9), (9, 13), (4, 13), (1, 9), (2, 4)], fill=(64, 38, 48, 255))
+    d.polygon([(7, 1), (11, 4), (7, 8), (2, 5)], fill=(104, 62, 72, 255))
+    d.line([(7, 3), (6, 8), (9, 11)], fill=(255, 198, 62, 255), width=1)
+    d.line([(6, 8), (3, 9)], fill=(255, 112, 42, 255), width=1)
+    _upscale_pixel_art(im, (56, 56), (22, 10, 16, 255)).save(hdir / "meteor.png")
 
-    # void_portal.png (56x92)
-    im = Image.new("RGBA", (56, 92), (0, 0, 0, 0))
+    # icicle.png (Mũi giáo nhũ băng sắc nhọn 11x16 -> 44x64)
+    im = Image.new("RGBA", (11, 16), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.ellipse((4, 4, 52, 88), fill=(155, 58, 245, 235))
-    d.ellipse((12, 14, 44, 78), fill=(255, 198, 72, 240))
-    d.ellipse((20, 24, 36, 68), fill=(255, 250, 235, 255))
-    _add_pixel_outline(im, (26, 10, 46, 255)).save(hdir / "void_portal.png")
+    d.polygon([(5, 1), (9, 6), (7, 14), (3, 14), (1, 6)], fill=(78, 198, 248, 255))
+    d.polygon([(5, 1), (5, 14), (2, 6)], fill=(198, 245, 255, 255))
+    _upscale_pixel_art(im, (44, 64), (18, 42, 74, 255)).save(hdir / "icicle.png")
 
-    # platform_lava.png & platform_cyber.png (160x28)
-    for fname, body, rim in (
-        ("platform_lava.png", (62, 38, 44, 255), (255, 125, 42, 255)),
-        ("platform_cyber.png", (28, 24, 66, 255), (75, 245, 255, 255)),
-    ):
-        im = Image.new("RGBA", (160, 28), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        d.rounded_rectangle((2, 2, 158, 26), radius=6, fill=body)
-        d.rectangle((4, 2, 156, 7), fill=rim)
-        d.rounded_rectangle((2, 2, 158, 26), radius=6, outline=rim, width=2)
-        im.save(hdir / fname)
-    print("[OK] Generated 8 Biome Hazard sprites")
+    # ice_boost.png (Đường trượt tăng tốc mũi tên chevron 28x6 -> 112x24)
+    im = Image.new("RGBA", (28, 6), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rectangle((1, 1, 26, 5), fill=(46, 152, 218, 255))
+    d.rectangle((1, 1, 26, 2), fill=(158, 242, 255, 255))
+    for ax in (5, 12, 19):
+        d.polygon([(ax, 2), (ax + 3, 3), (ax, 5)], fill=(255, 255, 255, 255))
+    _upscale_pixel_art(im, (112, 24), (16, 38, 68, 255)).save(hdir / "ice_boost.png")
+
+    # void_portal.png (Cổng dịch chuyển khung bát giác sắc nét 14x23 -> 56x92, KHÔNG hình oval!)
+    im = Image.new("RGBA", (14, 23), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.polygon([(7, 1), (12, 5), (12, 18), (7, 22), (2, 18), (2, 5)], fill=(64, 40, 108, 255))
+    d.polygon([(7, 3), (10, 6), (10, 17), (7, 20), (4, 17), (4, 6)], fill=(182, 82, 255, 255))
+    d.polygon([(7, 6), (9, 9), (9, 14), (7, 17), (5, 14), (5, 9)], fill=(255, 218, 92, 255))
+    d.line([(7, 8), (7, 15)], fill=(255, 252, 230, 255), width=1)
+    _upscale_pixel_art(im, (56, 92), (18, 10, 34, 255)).save(hdir / "void_portal.png")
+    print("[OK] Regenerated 8 crisp pixel-art Biome Hazard sprites")
 
 
-def generate_all_v3() -> None:
+if __name__ == "__main__":
     generate_void_core_map()
     generate_v3_skins()
     generate_v3_items()
     generate_bosses()
     generate_hazards()
-
-
-if __name__ == "__main__":
-    generate_all_v3()
+    print("=== ALL CRISP PIXEL-ART V3 ASSETS GENERATED SUCCESSFULLY ===")

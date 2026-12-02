@@ -881,35 +881,46 @@ class SoloGameSession:
 
         max_spd = (
             gs.OBSTACLE_SPEED_MAX
-            * (1.2 if self.mode == "endless" else 1.0)
+            * (1.15 if self.mode == "endless" else 1.0)
             * self.difficulty_mult
             * self.map_cfg.speed_mult
             * self._speed_scale_override
         )
+        # Tăng tốc mượt mà, đều đặn theo điểm (không giật đột ngột)
+        score_steps = self.score / float(gs.SPEED_INCREASE_INTERVAL)
         base_speed = min(
-            (gs.OBSTACLE_SPEED_MIN + (self.score // gs.SPEED_INCREASE_INTERVAL) * gs.SPEED_INCREASE_AMOUNT)
+            (gs.OBSTACLE_SPEED_MIN + score_steps * gs.SPEED_INCREASE_AMOUNT)
             * self.difficulty_mult
             * self.map_cfg.speed_mult
             * self._speed_scale_override,
             max_spd,
         )
+        # Chống dồn nhiều hệ số tăng tốc cùng lúc gây "vọt tên lửa" khó nhìn
         speed_factor = 1.0
         if self.slowmo_timer > 0.0:
             speed_factor *= gs.SLOWMO_SPEED_MULTIPLIER
         elif self.speed_timer > 0.0:
             speed_factor *= gs.SPEED_BUFF_MULTIPLIER
         if self.skill.is_frozen_world:
-            speed_factor *= 0.28
+            speed_factor *= 0.30
         else:
-            speed_factor *= self.skill.speed_multiplier
+            speed_factor *= min(1.22, self.skill.speed_multiplier)
         if self.fever.is_active:
-            speed_factor *= 1.24
+            speed_factor *= gs.FEVER_SPEED_MULTIPLIER
         speed_factor *= self.wind_gust.speed_mult
         if self._ice_boost_timer > 0.0:
-            speed_factor *= 1.24
+            speed_factor *= 1.15
         if self._quicksand_slow:
-            speed_factor *= 0.68
-        self.game_speed = base_speed * speed_factor
+            speed_factor *= 0.72
+        if not self.skill.is_frozen_world and self.slowmo_timer <= 0.0:
+            speed_factor = max(0.72, min(1.24, speed_factor))
+
+        target_speed = self._compute_target_speed(base_speed * speed_factor)
+        if self.slowmo_timer > 0.0 or self.speed_timer > 0.0 or self.skill.is_frozen_world:
+            self.game_speed = target_speed
+        else:
+            # Nội suy tốc độ mượt (lerp) để không bao giờ tăng/giảm đột ngột
+            self.game_speed += (target_speed - self.game_speed) * min(1.0, dt * 3.2)
 
         self.elapsed_time += dt
         self._update_hazards(dt)
@@ -999,6 +1010,10 @@ class SoloGameSession:
 
         if self.check_collision():
             self._finalize_run(won=False, timeout=False)
+
+    def _compute_target_speed(self, proposed_speed: float) -> float:
+        """Hook cho Story Boss Arena giữ tốc độ chiến đấu ổn định dễ quan sát."""
+        return proposed_speed
 
     def _update_extra(self, dt: float) -> bool:
         """Hook cho StoryGameSession (cập nhật Boss, tiến độ màn, điều kiện thắng)."""
