@@ -27,6 +27,9 @@ ITEM_FILES: dict[str, str] = {
     "slowmo": "slowmo.png",
     "double_jump": "double_jump.png",
     "chest": "chest.png",
+    "energy_orb": "energy_orb.png",
+    "heart": "heart.png",
+    "fever_star": "fever_star.png",
 }
 
 
@@ -100,6 +103,20 @@ def load_ui_image(filename: str, scale=None) -> pygame.Surface | None:
     return load_image(f"ui/{filename}", scale=scale)
 
 
+def get_boss_sheet(boss_id: str, enraged: bool, target_w: int, target_h: int) -> list[pygame.Surface]:
+    """Tải sprite sheet 4 frame của Boss trong assets/images/bosses/<boss_id>/{idle,enraged}.png."""
+    state = "enraged" if enraged else "idle"
+    frames = get_sheet(f"bosses/{boss_id}/{state}.png", 4, target_w, target_h)
+    if not frames and enraged:
+        frames = get_sheet(f"bosses/{boss_id}/idle.png", 4, target_w, target_h)
+    return frames
+
+
+def get_hazard_sprite(name: str, scale=None) -> pygame.Surface | None:
+    """Tải sprite bẫy/địa hình tương tác trong assets/images/hazards/<name>.png."""
+    return load_image(f"hazards/{name}.png", scale=scale)
+
+
 def get_surface_mask(surface: pygame.Surface | None) -> pygame.mask.Mask | None:
     """Cache pygame.mask.Mask theo id(surface) để không tính lại mỗi frame."""
     if surface is None:
@@ -123,6 +140,12 @@ def preload_item_sprites() -> None:
         COIN_WIDTH,
         DOUBLE_JUMP_ITEM_HEIGHT,
         DOUBLE_JUMP_ITEM_WIDTH,
+        ENERGY_ORB_HEIGHT,
+        ENERGY_ORB_WIDTH,
+        FEVER_STAR_HEIGHT,
+        FEVER_STAR_WIDTH,
+        HEART_ITEM_HEIGHT,
+        HEART_ITEM_WIDTH,
         ITEM_HEIGHT,
         ITEM_WIDTH,
         ITSPEED_HEIGHT,
@@ -145,6 +168,9 @@ def preload_item_sprites() -> None:
         ("magnet", "items/magnet.png", (MAGNET_ITEM_WIDTH, MAGNET_ITEM_HEIGHT)),
         ("slowmo", "items/slowmo.png", (SLOWMO_ITEM_WIDTH, SLOWMO_ITEM_HEIGHT)),
         ("double_jump", "items/double_jump.png", (DOUBLE_JUMP_ITEM_WIDTH, DOUBLE_JUMP_ITEM_HEIGHT)),
+        ("energy_orb", "items/energy_orb.png", (ENERGY_ORB_WIDTH, ENERGY_ORB_HEIGHT)),
+        ("heart", "items/heart.png", (HEART_ITEM_WIDTH, HEART_ITEM_HEIGHT)),
+        ("fever_star", "items/fever_star.png", (FEVER_STAR_WIDTH, FEVER_STAR_HEIGHT)),
     ]
     for key, path, size in paths_sizes:
         _item_sprites[key] = load_image(path, size)

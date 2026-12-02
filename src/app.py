@@ -16,6 +16,7 @@ from src.core.resources import clear_resource_cache, load_ui_image, play_music, 
 from src.core.storage import get_settings
 from src.core.utils import get_cached_font
 from src.gameplay.solo_session import run_classic, run_endless, run_time_attack
+from src.gameplay.story_session import run_boss_rush, run_story_stage
 from src.gameplay.versus_mode import run_pve_mode, run_pvp_mode
 from src.ui.screens.menu_router import MenuRouter
 
@@ -68,9 +69,11 @@ class AppController:
 
         clear_resource_cache()
 
+        next_menu_state = MenuRouter.STATE_MAIN
         while True:
             play_music("music_menu", loop=True)
-            menu = MenuRouter(screen)
+            menu = MenuRouter(screen, initial_state=next_menu_state)
+            next_menu_state = MenuRouter.STATE_MAIN
             choice = await menu.run()
 
             if choice == "Quit":
@@ -78,7 +81,18 @@ class AppController:
                 break
 
             outcome = "menu"
-            if choice == "Classic":
+            if choice.startswith("Story:"):
+                stage_id = choice.split(":", 1)[1]
+                outcome = await run_story_stage(screen, stage_id)
+                if outcome == "campaign":
+                    next_menu_state = MenuRouter.STATE_CAMPAIGN
+
+            elif choice == "BossRush":
+                outcome = await run_boss_rush(screen)
+                if outcome == "campaign":
+                    next_menu_state = MenuRouter.STATE_CAMPAIGN
+
+            elif choice == "Classic":
                 play_music("music_gameplay", loop=True, force_restart=True)
                 outcome = await run_classic(screen)
 

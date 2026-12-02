@@ -8,6 +8,7 @@ Overlay Renderer - Các màn hình phủ (Modal) trong trận:
 from __future__ import annotations
 
 from typing import Optional, Tuple
+import math
 
 import pygame
 
@@ -54,6 +55,8 @@ class OverlayRenderer:
             "restart": pygame.Rect(cx - 210, cy + 125, 195, 54),
             "menu": pygame.Rect(cx + 15, cy + 125, 195, 54),
         }
+        self.story_victory_buttons: dict[str, pygame.Rect] = {}
+        self.story_defeat_buttons: dict[str, pygame.Rect] = {}
         self.tutorial_btn_rect = pygame.Rect(cx - 130, cy + 145, 260, 54)
 
     def draw_countdown(self, screen: pygame.Surface, remaining: float) -> None:
@@ -295,6 +298,254 @@ class OverlayRenderer:
 
     def hit_test_gameover(self, pos: Tuple[int, int]) -> Optional[str]:
         for key, rect in self.gameover_buttons.items():
+            if rect.collidepoint(pos):
+                return key
+        return None
+
+    @staticmethod
+    def draw_star(
+        screen: pygame.Surface,
+        cx: int,
+        cy: int,
+        outer_r: int,
+        filled: bool = True,
+        fill_color: Tuple[int, int, int] = (255, 215, 55),
+        border_color: Tuple[int, int, int] = (255, 245, 180),
+    ) -> None:
+        """Vẽ ngôi sao 5 cánh bằng vector (100% không bị lỗi ô vuông font)."""
+        inner_r = outer_r * 0.44
+        pts = []
+        for i in range(10):
+            ang = -math.pi / 2.0 + i * (math.pi / 5.0)
+            r = outer_r if i % 2 == 0 else inner_r
+            pts.append((cx + math.cos(ang) * r, cy + math.sin(ang) * r))
+        if filled:
+            pygame.draw.polygon(screen, fill_color, pts)
+            pygame.draw.polygon(screen, border_color, pts, 2)
+        else:
+            pygame.draw.polygon(screen, (52, 60, 86), pts)
+            pygame.draw.polygon(screen, (115, 128, 165), pts, 2)
+
+    @staticmethod
+    def _wrap_text(font: pygame.font.Font, text: str, max_w: int) -> list[str]:
+        words = text.split(" ")
+        lines: list[str] = []
+        cur = ""
+        for w in words:
+            test = f"{cur} {w}".strip()
+            if font.size(test)[0] <= max_w or not cur:
+                cur = test
+            else:
+                lines.append(cur)
+                cur = w
+        if cur:
+            lines.append(cur)
+        return lines
+
+    def draw_dialogue_box(
+        self,
+        screen: pygame.Surface,
+        speaker: str,
+        line_text: str,
+        accent_color: Tuple[int, int, int] = (255, 215, 70),
+        step_label: str = "",
+    ) -> None:
+        """Hộp thoại cắt cảnh cốt truyện ở mép dưới màn hình."""
+        screen.blit(get_overlay_surface(self.width, self.height, (8, 10, 22, 110)), (0, 0))
+        box = pygame.Rect(110, self.height - 205, self.width - 220, 162)
+        pygame.draw.rect(screen, (20, 26, 48), box, border_radius=18)
+        pygame.draw.rect(screen, accent_color, box, 3, border_radius=18)
+
+        # Thẻ tên nhân vật nói
+        spk_surf = self.font.render(speaker, True, (18, 22, 36))
+        pill = pygame.Rect(box.x + 24, box.y - 22, max(160, spk_surf.get_width() + 36), 38)
+        pygame.draw.rect(screen, accent_color, pill, border_radius=10)
+        pygame.draw.rect(screen, (255, 255, 255), pill, 2, border_radius=10)
+        screen.blit(spk_surf, spk_surf.get_rect(center=pill.center))
+
+        # Nội dung lời thoại (tự xuống dòng gọn gàng)
+        lines = self._wrap_text(self.font, line_text, box.width - 56)
+        ty = box.y + 32
+        for ln in lines[:3]:
+            surf = self.font.render(ln, True, (242, 246, 255))
+            screen.blit(surf, (box.x + 28, ty))
+            ty += 32
+
+        hint_txt = f"{step_label}  |  {t('story_dialogue_next')}" if step_label else t("story_dialogue_next")
+        hint = self.font_tiny.render(hint_txt, True, (175, 210, 255))
+        screen.blit(hint, (box.right - hint.get_width() - 24, box.bottom - 30))
+
+    def draw_story_victory(
+        self,
+        screen: pygame.Surface,
+        stage_label: str,
+        stars: int,
+        coins_earned: int,
+        gems_earned: int,
+        has_next: bool,
+        can_double_coins: bool,
+        has_remove_ads: bool = False,
+        unlocked_skin_name: Optional[str] = None,
+        is_true_ending: bool = False,
+        mouse_pos: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        """Bảng Chiến Thắng Màn Cốt Truyện (3 Sao vector, thưởng Xu + Gem, nút X2 QC & Phá Đảo)."""
+        screen.blit(get_overlay_surface(self.width, self.height, (8, 12, 26, 205)), (0, 0))
+        card_h = 520 if (is_true_ending or unlocked_skin_name) else 460
+        card = pygame.Rect(self.width // 2 - 330, self.height // 2 - card_h // 2, 660, card_h)
+        border_col = (255, 215, 65) if is_true_ending else (95, 225, 165)
+        pygame.draw.rect(screen, (22, 28, 50), card, border_radius=20)
+        pygame.draw.rect(screen, border_col, card, 3, border_radius=20)
+
+        header = t("story_true_ending_title") if is_true_ending else t("story_stage_clear")
+        h_surf = self.font_medium.render(header, True, (255, 225, 85))
+        screen.blit(h_surf, h_surf.get_rect(center=(card.centerx, card.y + 42)))
+
+        sub = self.font_small.render(stage_label, True, (180, 215, 255))
+        screen.blit(sub, sub.get_rect(center=(card.centerx, card.y + 78)))
+
+        # 3 ngôi sao lớn
+        star_cy = card.y + 136
+        for i in range(3):
+            sx = card.centerx + (i - 1) * 78
+            r_out = 34 if i == 1 else 28
+            self.draw_star(screen, sx, star_cy - (6 if i == 1 else 0), r_out, filled=(i < stars))
+
+        # Khung phần thưởng
+        y = card.y + 188
+        rows = [
+            (t("coins_earned"), f"+{coins_earned} {t('coins_label')}", (255, 220, 75)),
+            (t("gems_earned"), f"+{gems_earned} {t('gems_label')}", (115, 235, 255)),
+        ]
+        for lbl, val, vcol in rows:
+            pygame.draw.rect(screen, (32, 42, 70), (card.x + 48, y, card.width - 96, 40), border_radius=10)
+            screen.blit(self.font_small.render(lbl, True, (215, 225, 245)), (card.x + 68, y + 8))
+            vs = self.font_small.render(val, True, vcol)
+            screen.blit(vs, (card.right - 68 - vs.get_width(), y + 8))
+            y += 48
+
+        if unlocked_skin_name:
+            badge = pygame.Rect(card.x + 48, y + 2, card.width - 96, 44)
+            pygame.draw.rect(screen, (68, 42, 95), badge, border_radius=10)
+            pygame.draw.rect(screen, (255, 205, 75), badge, 2, border_radius=10)
+            ut = self.font_small.render(f"{t('story_skin_unlocked')}: {unlocked_skin_name}!", True, (255, 230, 110))
+            screen.blit(ut, ut.get_rect(center=badge.center))
+            y += 54
+
+        if is_true_ending:
+            ed_txt = self.font_tiny.render(t("story_true_ending_sub"), True, (205, 235, 255))
+            screen.blit(ed_txt, ed_txt.get_rect(center=(card.centerx, y + 12)))
+            y += 32
+
+        # Các nút hành động
+        self.story_victory_buttons = {}
+        btn_y1 = card.bottom - 134
+        btn_y2 = card.bottom - 68
+
+        if can_double_coins:
+            r_x2 = pygame.Rect(card.x + 48, btn_y1, card.width - 96, 48)
+            self.story_victory_buttons["double_coins"] = r_x2
+            hov = mouse_pos is not None and r_x2.collidepoint(mouse_pos)
+            col = (235, 165, 35) if not hov else (255, 190, 55)
+            pygame.draw.rect(screen, col, r_x2, border_radius=12)
+            pygame.draw.rect(screen, (255, 250, 210), r_x2, 2, border_radius=12)
+            lbl = t("btn_x2_coins_vip") if has_remove_ads else t("btn_x2_coins_ad")
+            ts = self.font_small.render(lbl, True, (25, 20, 12))
+            screen.blit(ts, ts.get_rect(center=r_x2.center))
+
+        row2_specs: list[tuple[str, str, Tuple[int, int, int]]] = []
+        if has_next:
+            row2_specs.append(("next", t("story_next_stage"), (48, 175, 105)))
+        row2_specs.append(("restart", t("restart"), (58, 130, 210)))
+        row2_specs.append(("campaign", t("story_map_btn"), (145, 75, 175)))
+
+        n_b = len(row2_specs)
+        gap = 14
+        bw = (card.width - 96 - gap * (n_b - 1)) // n_b
+        for i, (key, lbl, col) in enumerate(row2_specs):
+            rect = pygame.Rect(card.x + 48 + i * (bw + gap), btn_y2, bw, 50)
+            self.story_victory_buttons[key] = rect
+            hov = mouse_pos is not None and rect.collidepoint(mouse_pos)
+            fill = tuple(min(255, c + 28) for c in col) if hov else col
+            pygame.draw.rect(screen, fill, rect, border_radius=12)
+            pygame.draw.rect(screen, (255, 255, 255), rect, 2 if hov else 1, border_radius=12)
+            ts = self.font_small.render(lbl, True, (255, 255, 255))
+            screen.blit(ts, ts.get_rect(center=rect.center))
+
+    def hit_test_story_victory(self, pos: Tuple[int, int]) -> Optional[str]:
+        for key, rect in self.story_victory_buttons.items():
+            if rect.collidepoint(pos):
+                return key
+        return None
+
+    def draw_story_defeat(
+        self,
+        screen: pygame.Surface,
+        stage_label: str,
+        can_revive: bool,
+        gems_balance: int,
+        revive_gem_cost: int = 5,
+        has_remove_ads: bool = False,
+        mouse_pos: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        """Bảng Thất Bại Cốt Truyện / Đấu Boss với lựa chọn Hồi Sinh 1 lần (QC hoặc 5 Kim Cương)."""
+        screen.blit(get_overlay_surface(self.width, self.height, (12, 10, 22, 205)), (0, 0))
+        card = pygame.Rect(self.width // 2 - 300, self.height // 2 - 205, 600, 410)
+        pygame.draw.rect(screen, (26, 26, 46), card, border_radius=20)
+        pygame.draw.rect(screen, (235, 85, 95), card, 3, border_radius=20)
+
+        h = self.font_medium.render(t("story_defeat_title"), True, (255, 105, 115))
+        screen.blit(h, h.get_rect(center=(card.centerx, card.y + 46)))
+        sub = self.font_small.render(stage_label, True, (205, 215, 240))
+        screen.blit(sub, sub.get_rect(center=(card.centerx, card.y + 84)))
+
+        self.story_defeat_buttons = {}
+        y = card.y + 126
+        if can_revive:
+            tip = self.font_tiny.render(t("story_revive_hint"), True, (255, 225, 130))
+            screen.blit(tip, tip.get_rect(center=(card.centerx, y)))
+            y += 30
+            r_ad = pygame.Rect(card.x + 44, y, card.width - 88, 50)
+            self.story_defeat_buttons["revive_ad"] = r_ad
+            hov = mouse_pos is not None and r_ad.collidepoint(mouse_pos)
+            pygame.draw.rect(screen, (55, 195, 115) if hov else (40, 160, 95), r_ad, border_radius=12)
+            pygame.draw.rect(screen, (255, 255, 255), r_ad, 2, border_radius=12)
+            ad_lbl = t("btn_revive_vip") if has_remove_ads else t("btn_revive_ad")
+            screen.blit(self.font_small.render(ad_lbl, True, (255, 255, 255)), self.font_small.render(ad_lbl, True, (255, 255, 255)).get_rect(center=r_ad.center))
+            y += 62
+
+            r_gem = pygame.Rect(card.x + 44, y, card.width - 88, 46)
+            self.story_defeat_buttons["revive_gem"] = r_gem
+            can_pay = gems_balance >= revive_gem_cost
+            hov2 = can_pay and mouse_pos is not None and r_gem.collidepoint(mouse_pos)
+            base_c = (75, 145, 235) if can_pay else (65, 70, 88)
+            fill_c = tuple(min(255, c + 28) for c in base_c) if hov2 else base_c
+            pygame.draw.rect(screen, fill_c, r_gem, border_radius=12)
+            pygame.draw.rect(screen, (195, 235, 255) if can_pay else (110, 115, 130), r_gem, 2, border_radius=12)
+            glbl = f"{t('btn_revive_gem')} ({revive_gem_cost} {t('gems_label')})"
+            gsurf = self.font_small.render(glbl, True, (255, 255, 255) if can_pay else (160, 165, 180))
+            screen.blit(gsurf, gsurf.get_rect(center=r_gem.center))
+        else:
+            no_rev = self.font_small.render(t("story_try_upgrade_tip"), True, (195, 210, 235))
+            screen.blit(no_rev, no_rev.get_rect(center=(card.centerx, y + 40)))
+
+        # Hàng nút dưới cùng: Chơi lại & Bản đồ
+        btn_y = card.bottom - 72
+        for key, lbl, x_off, col in [
+            ("restart", f"{t('restart')} (R)", card.x + 44, (55, 130, 210)),
+            ("campaign", f"{t('story_map_btn')} (ESC)", card.centerx + 12, (165, 68, 82)),
+        ]:
+            rect = pygame.Rect(x_off, btn_y, 244, 50)
+            self.story_defeat_buttons[key] = rect
+            hov = mouse_pos is not None and rect.collidepoint(mouse_pos)
+            fill = tuple(min(255, c + 28) for c in col) if hov else col
+            pygame.draw.rect(screen, fill, rect, border_radius=12)
+            pygame.draw.rect(screen, (255, 255, 255), rect, 2 if hov else 1, border_radius=12)
+            ts = self.font_small.render(lbl, True, (255, 255, 255))
+            screen.blit(ts, ts.get_rect(center=rect.center))
+
+    def hit_test_story_defeat(self, pos: Tuple[int, int]) -> Optional[str]:
+        for key, rect in self.story_defeat_buttons.items():
             if rect.collidepoint(pos):
                 return key
         return None

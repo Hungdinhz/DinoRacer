@@ -20,11 +20,11 @@ from src.core.utils import get_overlay_surface
 
 
 def wrap_text_two_lines(font: pygame.font.Font, text: str, max_width: int) -> tuple[str, str]:
-    """Ngắt chuỗi văn bản thành tối đa 2 dòng vừa với chiều rộng khung."""
+    """Ngắt chuỗi văn bản thành tối đa 2 dòng vừa với chiều rộng khung (giữ đúng thứ tự từ)."""
     line1, line2 = "", ""
     for word in text.split(" "):
         cand = (line1 + " " + word).strip()
-        if font.size(cand)[0] <= max_width:
+        if not line2 and font.size(cand)[0] <= max_width:
             line1 = cand
         else:
             line2 = (line2 + " " + word).strip()
@@ -150,16 +150,28 @@ def draw_top_bar(
     font_btn: pygame.font.Font,
 ) -> None:
     profile = get_profile()
-    coin_x = 26 if is_main_state else 190
-    coin_bg = get_overlay_surface(168, 42, (16, 20, 38, 190))
-    screen.blit(coin_bg, (coin_x, 20))
-    pygame.draw.rect(screen, (255, 215, 70), (coin_x, 20, 168, 42), 2, border_radius=10)
+    coin_x = 22 if is_main_state else 178
+    bar_y, bar_h = 10, 36
+    coin_bg = get_overlay_surface(150, bar_h, (16, 20, 38, 195))
+    screen.blit(coin_bg, (coin_x, bar_y))
+    pygame.draw.rect(screen, (255, 215, 70), (coin_x, bar_y, 150, bar_h), 2, border_radius=9)
     coin_icon = get_item_sprite("coin")
     if coin_icon is not None:
-        icon_sm = pygame.transform.smoothscale(coin_icon, (24, 24))
-        screen.blit(icon_sm, (coin_x + 10, 29))
+        icon_sm = pygame.transform.smoothscale(coin_icon, (20, 20))
+        screen.blit(icon_sm, (coin_x + 9, bar_y + 8))
     ct = font_small.render(f"{t('coins_label')}: {profile.coins}", True, (255, 225, 100))
-    screen.blit(ct, (coin_x + 42, 29))
+    screen.blit(ct, (coin_x + 35, bar_y + 7))
+
+    # Huy hiệu Kim Cương (Gems) ngay cạnh Xu
+    gem_x = coin_x + 158
+    gem_bg = get_overlay_surface(136, bar_h, (16, 22, 42, 195))
+    screen.blit(gem_bg, (gem_x, bar_y))
+    pygame.draw.rect(screen, (95, 225, 255), (gem_x, bar_y, 136, bar_h), 2, border_radius=9)
+    gx, gy = gem_x + 18, bar_y + bar_h // 2
+    pygame.draw.polygon(screen, (85, 225, 255), [(gx, gy - 8), (gx + 8, gy), (gx, gy + 8), (gx - 8, gy)])
+    pygame.draw.polygon(screen, (225, 250, 255), [(gx, gy - 8), (gx + 8, gy), (gx, gy + 8), (gx - 8, gy)], 2)
+    gt = font_small.render(f"{t('gems_label')}: {profile.gems}", True, (130, 238, 255))
+    screen.blit(gt, (gem_x + 33, bar_y + 7))
 
     if not is_main_state:
         hov = back_btn.collidepoint(mouse_pos)

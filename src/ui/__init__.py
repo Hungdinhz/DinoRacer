@@ -130,6 +130,50 @@ class UILayer:
     def draw_slowmo_overlay(self, screen: pygame.Surface) -> None:
         self.hud.draw_slowmo_overlay(screen)
 
+    def draw_skill_and_fever_bars(
+        self,
+        screen: pygame.Surface,
+        skill_energy: float,
+        skill_active_ratio: float,
+        skill_name: str,
+        skill_color: Tuple[int, int, int],
+        fever_gauge: float,
+        fever_active_ratio: float,
+    ) -> None:
+        self.hud.draw_skill_and_fever_bars(
+            screen,
+            skill_energy=skill_energy,
+            skill_active_ratio=skill_active_ratio,
+            skill_name=skill_name,
+            skill_color=skill_color,
+            fever_gauge=fever_gauge,
+            fever_active_ratio=fever_active_ratio,
+        )
+
+    def draw_story_hud(
+        self,
+        screen: pygame.Surface,
+        hp: int,
+        max_hp: int,
+        stage_label: str,
+        progress_ratio: float,
+        boss_name: Optional[str] = None,
+        boss_hp: int = 0,
+        boss_max_hp: int = 1,
+        boss_enraged: bool = False,
+    ) -> None:
+        self.hud.draw_story_hud(
+            screen,
+            hp=hp,
+            max_hp=max_hp,
+            stage_label=stage_label,
+            progress_ratio=progress_ratio,
+            boss_name=boss_name,
+            boss_hp=boss_hp,
+            boss_max_hp=boss_max_hp,
+            boss_enraged=boss_enraged,
+        )
+
     def draw_pause_button(
         self, screen: pygame.Surface, mouse_pos: Optional[Tuple[int, int]] = None
     ) -> None:
@@ -192,6 +236,76 @@ class UILayer:
 
     def hit_test_gameover(self, pos: Tuple[int, int]) -> Optional[str]:
         return self.overlays.hit_test_gameover(pos)
+
+    def draw_dialogue_box(
+        self,
+        screen: pygame.Surface,
+        speaker: str,
+        line_text: str,
+        accent_color: Tuple[int, int, int] = (255, 215, 70),
+        step_label: str = "",
+    ) -> None:
+        self.overlays.draw_dialogue_box(
+            screen,
+            speaker=speaker,
+            line_text=line_text,
+            accent_color=accent_color,
+            step_label=step_label,
+        )
+
+    def draw_story_victory(
+        self,
+        screen: pygame.Surface,
+        stage_label: str,
+        stars: int,
+        coins_earned: int,
+        gems_earned: int,
+        has_next: bool,
+        can_double_coins: bool,
+        has_remove_ads: bool = False,
+        unlocked_skin_name: Optional[str] = None,
+        is_true_ending: bool = False,
+        mouse_pos: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        self.overlays.draw_story_victory(
+            screen,
+            stage_label=stage_label,
+            stars=stars,
+            coins_earned=coins_earned,
+            gems_earned=gems_earned,
+            has_next=has_next,
+            can_double_coins=can_double_coins,
+            has_remove_ads=has_remove_ads,
+            unlocked_skin_name=unlocked_skin_name,
+            is_true_ending=is_true_ending,
+            mouse_pos=mouse_pos,
+        )
+
+    def hit_test_story_victory(self, pos: Tuple[int, int]) -> Optional[str]:
+        return self.overlays.hit_test_story_victory(pos)
+
+    def draw_story_defeat(
+        self,
+        screen: pygame.Surface,
+        stage_label: str,
+        can_revive: bool,
+        gems_balance: int,
+        revive_gem_cost: int = 5,
+        has_remove_ads: bool = False,
+        mouse_pos: Optional[Tuple[int, int]] = None,
+    ) -> None:
+        self.overlays.draw_story_defeat(
+            screen,
+            stage_label=stage_label,
+            can_revive=can_revive,
+            gems_balance=gems_balance,
+            revive_gem_cost=revive_gem_cost,
+            has_remove_ads=has_remove_ads,
+            mouse_pos=mouse_pos,
+        )
+
+    def hit_test_story_defeat(self, pos: Tuple[int, int]) -> Optional[str]:
+        return self.overlays.hit_test_story_defeat(pos)
 
 
 __all__ = [

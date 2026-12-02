@@ -116,7 +116,7 @@ class TestEntitiesAndPhysics(HeadlessGameTestCase):
         from src.entities.items import Shield, SpeedItem
         from src.gameplay.solo_session import SoloGameSession
 
-        self.assertEqual(len(SKIN_CATALOG), 8)
+        self.assertEqual(len(SKIN_CATALOG), 10)
         base_move = get_character_sheet("dino", "move", 6, 80, 80)[0]
         base_mask = pygame.mask.from_surface(base_move)
 

@@ -40,6 +40,13 @@ class Dino:
         self._air_jumps_used: int = 0
         self.just_double_jumped: bool = False
 
+        # Trạng thái Active Skills & Địa hình tương tác
+        self.phantom_mode: bool = False       # Ghost Knight: xuyên vật cản, bán trong suốt
+        self.colossal_mode: bool = False      # Slime King: phóng to 2.1x đè bẹp vật cản
+        self.flight_mode: bool = False        # Astro Capy: bay tự do không trọng lực
+        self.zone_gravity_mult: float = 1.0   # Low-G Neon zone override
+        self._support_y: int = ground_y       # Mặt đỡ động (ground_y hoặc ElevatedPlatform.y)
+
         skin_meta = get_skin_meta(folder)
         self.passive: dict = dict(skin_meta.get("passive", {}))
         self.trail_colors: list[Tuple[int, int, int]] = list(skin_meta.get("trail_colors", [(215, 200, 175)]))
@@ -103,6 +110,30 @@ class Dino:
         self.map_gravity_mult = float(getattr(map_cfg, "gravity_mult", 1.0))
         self.map_coyote_bonus = float(getattr(map_cfg, "coyote_bonus_sec", 0.0))
         self.map_fast_fall_mult = float(getattr(map_cfg, "fast_fall_mult", 1.0))
+
+    def bounce(self, velocity: float = -21.2) -> None:
+        """Bật vọt siêu cao khi dẫm Nấm Lò Xo (BouncePad)."""
+        self.vel_y = float(velocity)
+        self.is_jumping = True
+        self.is_on_ground = False
+        self.is_ducking = False
+        self._pending_duck = False
+        self._fast_fall = False
+        self._air_jumps_used = 0
+        self._scale_x = 0.78
+        self._scale_y = 1.24
+        if not self.silent:
+            play_sound("bounce_pad", volume=0.8)
+
+    def set_support_floor(self, support_y: int | None) -> None:
+        """Cập nhật mặt đỡ hiện tại (mặt đất chuẩn hoặc ElevatedPlatform trên cao)."""
+        self._support_y = int(support_y) if support_y is not None else self.ground_y
+        # Nếu đang đứng trên bệ cao mà vừa trượt khỏi mép bệ -> chuyển sang rơi tự do mượt mà
+        if not self.is_jumping and self.y < float(self._support_y - self.height) - 2.0:
+            self.is_jumping = True
+            self.is_on_ground = False
+            self.vel_y = 0.0
+            self._coyote_timer = gs.COYOTE_TIME_SEC + self.map_coyote_bonus
 
     def jump_press(self) -> None:
         if not self.is_ducking and (self.is_on_ground or self._coyote_timer > 0.0):
@@ -205,17 +236,27 @@ class Dino:
         if self._jump_buffer_timer > 0.0:
             self._jump_buffer_timer = max(0.0, self._jump_buffer_timer - dt)
 
-        ground_level = float(self.ground_y - self.height)
+        ground_level = float(self._support_y - self.height)
 
-        if self.is_jumping:
+        if self.flight_mode:
+            # Chế độ bay tự do Astro Capybara: giữ nút Nhảy để bay lên, thả để hạ nhẹ
+            self.is_jumping = True
+            self.is_on_ground = False
+            self.is_ducking = False
+            target_vy = -7.5 if (jump_held or self._jump_held) else 4.2
+            self.vel_y += (target_vy - self.vel_y) * min(1.0, dt * 10.0)
+            self.y += self.vel_y * step
+            self.y = max(90.0, min(ground_level, self.y))
+        elif self.is_jumping:
             skin_ff = float(self.passive.get("fast_fall_mult", 1.0))
             skin_float = float(self.passive.get("jump_float_mult", 1.0))
+            grav_scale = self.map_gravity_mult * self.zone_gravity_mult
             if self._fast_fall:
                 gravity = gs.FAST_FALL_GRAVITY * skin_ff * self.map_fast_fall_mult
             elif (jump_held or self._jump_held) and self.vel_y < 0.0:
-                gravity = gs.JUMP_HOLD_GRAVITY * skin_float * self.map_gravity_mult
+                gravity = gs.JUMP_HOLD_GRAVITY * skin_float * grav_scale
             else:
-                gravity = gs.GRAVITY * self.map_gravity_mult
+                gravity = gs.GRAVITY * grav_scale
 
             prev_vel = self.vel_y
             self.vel_y += gravity * step
@@ -346,13 +387,24 @@ class Dino:
         if frame is not None:
             fx, fy = self._get_frame_draw_pos(frame)
             fw, fh = frame.get_size()
-            if abs(self._scale_x - 1.0) > 0.02 or abs(self._scale_y - 1.0) > 0.02:
-                new_w = max(8, int(fw * self._scale_x))
-                new_h = max(8, int(fh * self._scale_y))
-                scaled = pygame.transform.scale(frame, (new_w, new_h))
-                screen.blit(scaled, (fx + (fw - new_w) // 2, fy + fh - new_h))
+            giant_mult = 2.05 if self.colossal_mode else 1.0
+            sx_f = self._scale_x * giant_mult
+            sy_f = self._scale_y * giant_mult
+            if abs(sx_f - 1.0) > 0.02 or abs(sy_f - 1.0) > 0.02:
+                new_w = max(8, int(fw * sx_f))
+                new_h = max(8, int(fh * sy_f))
+                draw_surf = pygame.transform.scale(frame, (new_w, new_h))
+                draw_pos = (fx + (fw - new_w) // 2, fy + fh - new_h)
             else:
-                screen.blit(frame, (fx, fy))
+                draw_surf = frame
+                draw_pos = (fx, fy)
+
+            if self.phantom_mode:
+                ghost = draw_surf.copy()
+                ghost.set_alpha(125)
+                screen.blit(ghost, draw_pos)
+            else:
+                screen.blit(draw_surf, draw_pos)
         else:
             rect = self.get_rect()
             pygame.draw.rect(screen, self.color, rect, border_radius=6)

@@ -171,9 +171,86 @@ def generate_chest_open_sound() -> list[float]:
     return out
 
 
+def generate_skill_activate_sound() -> list[float]:
+    out = []
+    out.extend(generate_sweep(0.12, 320, 960, volume=0.45, wave_type="square"))
+    out.extend(generate_sweep(0.18, 640, 1280, volume=0.42, wave_type="sine"))
+    return out
+
+
+def generate_laser_beam_sound() -> list[float]:
+    return generate_sweep(0.28, 1180, 260, volume=0.42, wave_type="square")
+
+
+def generate_fever_start_sound() -> list[float]:
+    notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98]
+    out = []
+    note_n = int(SAMPLE_RATE * 0.07)
+    for freq in notes:
+        for i in range(note_n):
+            t = i / SAMPLE_RATE
+            env = max(0.0, 1.0 - (i / note_n) * 0.75)
+            out.append(math.sin(2.0 * math.pi * freq * t) * 0.46 * env)
+    return out
+
+
+def generate_near_miss_sound() -> list[float]:
+    return generate_sweep(0.09, 820, 1360, volume=0.35, wave_type="sine")
+
+
+def generate_boss_warning_sound() -> list[float]:
+    out = []
+    for _ in range(3):
+        out.extend(generate_sweep(0.14, 440, 220, volume=0.46, wave_type="square"))
+        out.extend([0.0] * int(SAMPLE_RATE * 0.06))
+    return out
+
+
+def generate_boss_hit_sound() -> list[float]:
+    rng = random.Random(303)
+    n = int(SAMPLE_RATE * 0.14)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        env = max(0.0, 1.0 - i / n)
+        out.append((math.sin(2.0 * math.pi * 130 * t) * 0.65 + rng.uniform(-0.4, 0.4)) * 0.52 * env)
+    return out
+
+
+def generate_boss_defeat_sound() -> list[float]:
+    out = []
+    out.extend(generate_sweep(0.25, 420, 90, volume=0.48, wave_type="square"))
+    out.extend(generate_victory_sound())
+    return out
+
+
+def generate_bounce_pad_sound() -> list[float]:
+    return generate_sweep(0.20, 190, 880, volume=0.45, wave_type="sine")
+
+
+def generate_boss_music() -> list[float]:
+    """Nhạc nền Đánh Boss chiptune dồn dập (vòng lặp 4 giây mượt mà)."""
+    bass_line = [110.0, 110.0, 130.81, 146.83, 110.0, 110.0, 164.81, 146.83] * 2
+    lead_line = [440.0, 523.25, 587.33, 659.25, 587.33, 523.25, 493.88, 440.0] * 2
+    out = []
+    step_dur = 0.25
+    step_n = int(SAMPLE_RATE * step_dur)
+    for b_freq, l_freq in zip(bass_line, lead_line):
+        for i in range(step_n):
+            t = i / SAMPLE_RATE
+            env = 0.85 - 0.35 * (i / step_n)
+            bass = (1.0 if math.sin(2.0 * math.pi * b_freq * t) >= 0 else -1.0) * 0.18
+            lead = math.sin(2.0 * math.pi * l_freq * t) * 0.16 * env
+            pulse = (1.0 if (i < step_n // 5) else 0.0) * math.sin(2.0 * math.pi * 80.0 * t) * 0.20
+            out.append(bass + lead + pulse)
+    return out
+
+
 def main() -> None:
     sounds_dir = Path(__file__).resolve().parent.parent / "assets" / "audio" / "sfx"
+    music_dir = Path(__file__).resolve().parent.parent / "assets" / "audio" / "music"
     sounds_dir.mkdir(parents=True, exist_ok=True)
+    music_dir.mkdir(parents=True, exist_ok=True)
 
     sfx_map = {
         "jump.wav": generate_jump_sound,
@@ -192,11 +269,23 @@ def main() -> None:
         "slowmo_start.wav": generate_slowmo_sound,
         "double_jump.wav": generate_double_jump_sound,
         "chest_open.wav": generate_chest_open_sound,
+        "skill_activate.wav": generate_skill_activate_sound,
+        "laser_beam.wav": generate_laser_beam_sound,
+        "fever_start.wav": generate_fever_start_sound,
+        "near_miss.wav": generate_near_miss_sound,
+        "boss_warning.wav": generate_boss_warning_sound,
+        "boss_hit.wav": generate_boss_hit_sound,
+        "boss_defeat.wav": generate_boss_defeat_sound,
+        "bounce_pad.wav": generate_bounce_pad_sound,
     }
     for fname, fn in sfx_map.items():
         path = sounds_dir / fname
         write_wav(path, fn())
         print(f"[OK] Generated {fname} ({path.stat().st_size} bytes)")
+
+    boss_music_path = music_dir / "music_boss.wav"
+    write_wav(boss_music_path, generate_boss_music())
+    print(f"[OK] Generated music_boss.wav ({boss_music_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

@@ -200,6 +200,61 @@ class MysteryChestItem(Item):
                 screen.blit(text, text.get_rect(center=(cx, cy)))
 
 
+class EnergyOrbItem(_SimplePowerup):
+    """Lõi Năng Lượng: nạp ngay +38% thanh Kỹ Năng Chủ Động (Active Skill)."""
+    _sprite_key = "energy_orb"
+    _fallback_color = (95, 225, 255)
+    _fallback_label = "E"
+    _fallback_text_color = (22, 18, 56)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, y_pad: int = 24) -> None:
+        super().__init__(x, speed, gs.ENERGY_ORB_WIDTH, gs.ENERGY_ORB_HEIGHT, y_pad, ground_y=ground_y)
+
+
+class HeartItem(_SimplePowerup):
+    """Trái Tim Hồi Máu (Story Mode): phục hồi +1 Tim HP."""
+    _sprite_key = "heart"
+    _fallback_color = (240, 62, 92)
+    _fallback_label = "+"
+    _fallback_text_color = (255, 255, 255)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, y_pad: int = 28) -> None:
+        super().__init__(x, speed, gs.HEART_ITEM_WIDTH, gs.HEART_ITEM_HEIGHT, y_pad, ground_y=ground_y)
+
+
+class FeverStarItem(_SimplePowerup):
+    """Sao Bùng Nổ: nạp ngay +45% thanh FEVER Mode!"""
+    _sprite_key = "fever_star"
+    _fallback_color = (255, 215, 65)
+    _fallback_label = "*"
+    _fallback_text_color = (65, 34, 12)
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, y_pad: int = 34) -> None:
+        super().__init__(x, speed, gs.FEVER_STAR_WIDTH, gs.FEVER_STAR_HEIGHT, y_pad, ground_y=ground_y)
+
+
+class CounterOrbItem(Item):
+    """Lõi Phản Công (trận Đấu Boss): chạm vào sẽ phóng đạn truy đuổi gây sát thương lớn lên Boss!"""
+
+    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, y_offset: float = 18.0) -> None:
+        super().__init__(x, speed, ground_y=ground_y)
+        self.width = gs.COUNTER_ORB_WIDTH
+        self.height = gs.COUNTER_ORB_HEIGHT
+        self.base_y = float(ground_y - self.height - 22 - y_offset)
+        self.y = self.base_y
+        self.bonus_points = 10
+
+    def draw(self, screen: pygame.Surface) -> None:
+        cx, cy = int(self.x + self.width * 0.5), int(self.y + self.height * 0.5)
+        pulse = int(math.sin(self._bob_phase * 2.0) * 4)
+        pygame.draw.circle(screen, (255, 120, 55), (cx, cy), self.width // 2 + 5 + pulse, 3)
+        sp = get_item_sprite("energy_orb")
+        if sp is not None:
+            screen.blit(sp, (int(self.x), int(self.y)))
+        else:
+            pygame.draw.circle(screen, (255, 195, 65), (cx, cy), self.width // 2)
+
+
 POWERUP_CLASS_MAP = {
     "shield": Shield,
     "speed": SpeedItem,
@@ -209,6 +264,10 @@ POWERUP_CLASS_MAP = {
     "slowmo": SlowMoItem,
     "double_jump": DoubleJumpItem,
     "chest": MysteryChestItem,
+    "energy_orb": EnergyOrbItem,
+    "heart": HeartItem,
+    "fever_star": FeverStarItem,
+    "counter_orb": CounterOrbItem,
 }
 
 

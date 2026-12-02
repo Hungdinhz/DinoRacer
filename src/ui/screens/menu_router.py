@@ -11,12 +11,15 @@ from typing import Optional
 import pygame
 
 import config.settings as gs
+from config.campaign import CHAPTERS
 from config.skins import SKIN_CATALOG
 from src.core.display import get_display_manager, get_virtual_mouse_pos, map_event_pos, present_frame
+from src.core.i18n import t
 from src.core.paths import is_web
 from src.core.resources import get_character_sheet, load_ui_image, play_sound
 from src.core.storage import get_settings
 from src.core.utils import clear_menu_background_cache, get_cached_font, get_menu_background
+from src.ui.screens.campaign_screen import draw_campaign_screen, handle_campaign_click
 from src.ui.screens.main_menu import draw_main_screen, get_main_entries
 from src.ui.screens.mode_setup import (
     draw_pve_setup_screen,
@@ -29,6 +32,7 @@ from src.ui.screens.progression_screens import (
     draw_info_screen,
     draw_stats_screen,
 )
+from src.ui.screens.quests_screen import draw_quests_screen, handle_quests_click
 from src.ui.screens.settings_screen import (
     adjust_setting,
     draw_ai_lab_screen,
@@ -36,7 +40,8 @@ from src.ui.screens.settings_screen import (
     get_ai_lab_entries,
     get_settings_rows,
 )
-from src.ui.screens.shop_screen import activate_shop_skin, draw_shop_screen
+from src.ui.screens.shop_screen import activate_shop_skin, draw_shop_screen, handle_shop_pack_click
+from src.ui.screens.workshop_screen import draw_workshop_screen, handle_workshop_click
 from src.ui.widgets import draw_status_toast, draw_top_bar
 
 
@@ -48,6 +53,9 @@ class MenuRouter:
     """Điều hướng toàn bộ màn hình menu của DinoRacer Ultimate."""
 
     STATE_MAIN = "main"
+    STATE_CAMPAIGN = "campaign"
+    STATE_WORKSHOP = "workshop"
+    STATE_QUESTS = "quests"
     STATE_SOLO = "solo"
     STATE_AI_SELECT = "ai_select"
     STATE_PVP_SETUP = "pvp_setup"
@@ -58,7 +66,7 @@ class MenuRouter:
     STATE_INFO = "info"
     STATE_AI_LAB = "ai_lab"
 
-    def __init__(self, screen: pygame.Surface) -> None:
+    def __init__(self, screen: pygame.Surface, initial_state: str = STATE_MAIN) -> None:
         self.screen = screen
         self.clock = pygame.time.Clock()
         self.dm = get_display_manager()
@@ -69,11 +77,12 @@ class MenuRouter:
         self.font_small = get_cached_font("vn", 19)
         self.font_tiny = get_cached_font("vn", 16)
 
-        self.state = self.STATE_MAIN
+        self.state = initial_state
         self.selected = 0
         self.selected_ai_type = "hybrid"
         self.ach_page = 0
         self.shop_page = 0
+        self.campaign_chapter = 0
         self.status_msg = ""
         self.status_timer = 0.0
         self._anim_time = 0.0
@@ -89,12 +98,12 @@ class MenuRouter:
             for _ in range(32)
         ]
 
-        self.gear_btn = pygame.Rect(gs.SCREEN_WIDTH - 68, 18, 48, 48)
-        self.info_btn = pygame.Rect(gs.SCREEN_WIDTH - 128, 18, 48, 48)
-        self.gear_icon = load_ui_image("gear.png", (30, 30))
-        self.info_icon = load_ui_image("info.png", (30, 30))
+        self.gear_btn = pygame.Rect(gs.SCREEN_WIDTH - 62, 10, 40, 38)
+        self.info_btn = pygame.Rect(gs.SCREEN_WIDTH - 112, 10, 40, 38)
+        self.gear_icon = load_ui_image("gear.png", (24, 24))
+        self.info_icon = load_ui_image("info.png", (24, 24))
 
-        self.back_btn = pygame.Rect(28, 20, 145, 44)
+        self.back_btn = pygame.Rect(22, 10, 146, 36)
         self.ach_prev_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 - 170, gs.SCREEN_HEIGHT - 66, 130, 42)
         self.ach_next_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 + 40, gs.SCREEN_HEIGHT - 66, 130, 42)
         self.shop_prev_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 - 180, 562, 130, 42)
@@ -163,7 +172,13 @@ class MenuRouter:
             if 0 <= self.selected < len(entries):
                 act = entries[self.selected][1]
                 play_sound("menu_click", volume=0.7)
-                if act == "solo":
+                if act == "campaign":
+                    self._set_state(self.STATE_CAMPAIGN)
+                elif act == "workshop":
+                    self._set_state(self.STATE_WORKSHOP)
+                elif act == "quests":
+                    self._set_state(self.STATE_QUESTS)
+                elif act == "solo":
                     self._set_state(self.STATE_SOLO)
                 elif act == "pve":
                     self._set_state(self.STATE_AI_SELECT)
@@ -211,6 +226,12 @@ class MenuRouter:
     def _render_active_screen(self, mouse_pos: tuple[int, int]) -> None:
         if self.state == self.STATE_MAIN:
             draw_main_screen(self)
+        elif self.state == self.STATE_CAMPAIGN:
+            draw_campaign_screen(self, mouse_pos)
+        elif self.state == self.STATE_WORKSHOP:
+            draw_workshop_screen(self, mouse_pos)
+        elif self.state == self.STATE_QUESTS:
+            draw_quests_screen(self, mouse_pos)
         elif self.state == self.STATE_SOLO:
             draw_solo_screen(self, mouse_pos)
         elif self.state == self.STATE_AI_SELECT:
@@ -271,7 +292,20 @@ class MenuRouter:
                             return "Quit"
                         continue
 
-                    if self.state == self.STATE_ACHIEVEMENTS:
+                    if self.state == self.STATE_CAMPAIGN:
+                        if event.key in (pygame.K_LEFT, pygame.K_a):
+                            self.campaign_chapter = (self.campaign_chapter - 1) % len(CHAPTERS)
+                            play_sound("menu_hover", volume=0.5)
+                        elif event.key in (pygame.K_RIGHT, pygame.K_d):
+                            self.campaign_chapter = (self.campaign_chapter + 1) % len(CHAPTERS)
+                            play_sound("menu_hover", volume=0.5)
+                        elif event.key == pygame.K_F9:
+                            s = get_settings()
+                            s.dev_unlock_all = not s.dev_unlock_all
+                            s.save()
+                            play_sound("menu_click", volume=0.7)
+                            self._show_toast(f"{t('set_dev_unlock')}: {t('on') if s.dev_unlock_all else t('off')}")
+                    elif self.state == self.STATE_ACHIEVEMENTS:
                         if event.key in (pygame.K_LEFT, pygame.K_a):
                             self.ach_page = max(0, self.ach_page - 1)
                             play_sound("menu_hover", volume=0.45)
@@ -373,6 +407,20 @@ class MenuRouter:
                     if pill_hit:
                         continue
 
+                    if self.state == self.STATE_CAMPAIGN:
+                        camp_res = handle_campaign_click(self, click_pos)
+                        if camp_res:
+                            return camp_res
+                        continue
+
+                    if self.state == self.STATE_WORKSHOP:
+                        handle_workshop_click(self, click_pos)
+                        continue
+
+                    if self.state == self.STATE_QUESTS:
+                        handle_quests_click(self, click_pos)
+                        continue
+
                     if self.state == self.STATE_ACHIEVEMENTS:
                         if self.ach_prev_btn.collidepoint(click_pos):
                             self.ach_page = max(0, self.ach_page - 1)
@@ -383,6 +431,8 @@ class MenuRouter:
                         continue
 
                     if self.state == self.STATE_SHOP:
+                        if handle_shop_pack_click(self, click_pos):
+                            continue
                         total_pages = max(1, (len(SKIN_CATALOG) + 3) // 4)
                         if self.shop_prev_btn.collidepoint(click_pos):
                             self.shop_page = (self.shop_page - 1) % total_pages

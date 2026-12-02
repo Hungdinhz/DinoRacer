@@ -23,12 +23,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "difficulty": "normal",
     "ai_difficulty": "medium",
     "skin_dino": "dino",
-    "selected_map": "valley",  # 'valley' | 'desert' | 'volcano' | 'glacier' | 'cyber' | 'cycle'
+    "selected_map": "valley",  # 'valley' | 'desert' | 'volcano' | 'glacier' | 'cyber' | 'void_core' | 'cycle'
     "language": "vi",
     "fullscreen": False,
     "touch_controls": "auto",  # 'auto' | 'on' | 'off'
     "lane_sync": "same",       # 'same' | 'different'
     "tutorial_seen": False,
+    "dev_unlock_all": False,   # Mở khóa test toàn bộ 18 màn & 6 Boss khi phát triển
 }
 
 DEFAULT_PROFILE: dict[str, Any] = {
@@ -38,8 +39,10 @@ DEFAULT_PROFILE: dict[str, Any] = {
         "time_attack": 0,
         "pve": 0,
         "ai": 0,
+        "boss_rush": 0,
     },
     "coins": 0,
+    "gems": 15,
     "unlocked_skins": ["dino"],
     "maps_played": [],
     "chests_opened": 0,
@@ -51,6 +54,35 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "current_win_streak": 0,
     "best_win_streak": 0,
     "training_samples": 0,
+    "total_skills_used": 0,
+    "total_near_misses": 0,
+    "total_fevers": 0,
+    "campaign": {
+        "unlocked_stages": ["1-1"],
+        "stars": {},
+        "bosses_defeated": [],
+        "story_cleared": False,
+    },
+    "upgrades": {
+        "max_hp": 0,
+        "skill_charge": 0,
+        "boss_damage": 0,
+        "buff_duration": 0,
+        "coin_magnet": 0,
+        "coin_bonus": 0,
+    },
+    "daily_quests": {
+        "date": "",
+        "quests": [],
+    },
+    "login_streak": {
+        "last_claim_date": "",
+        "streak_day": 0,
+    },
+    "purchases": {
+        "remove_ads": False,
+        "packs_bought": [],
+    },
 }
 
 
@@ -248,6 +280,14 @@ class GameSettingsStore:
     def tutorial_seen(self, val: bool) -> None:
         self._data["tutorial_seen"] = bool(val)
 
+    @property
+    def dev_unlock_all(self) -> bool:
+        return bool(self._data.get("dev_unlock_all", False))
+
+    @dev_unlock_all.setter
+    def dev_unlock_all(self, val: bool) -> None:
+        self._data["dev_unlock_all"] = bool(val)
+
     def get_difficulty_multiplier(self) -> float:
         from config.settings import DIFFICULTY_MULTIPLIERS
         return DIFFICULTY_MULTIPLIERS.get(self.difficulty, 1.0)
@@ -313,11 +353,39 @@ class PlayerProfileStore:
         self.save()
         return self._data["coins"]
 
+    @property
+    def gems(self) -> int:
+        return int(self._data.get("gems", 0))
+
+    def add_gems(self, amount: int) -> int:
+        amount = max(0, int(amount))
+        self._data["gems"] = self.gems + amount
+        self.save()
+        return self._data["gems"]
+
+    def spend_gems(self, amount: int) -> bool:
+        amount = max(0, int(amount))
+        if self.gems < amount:
+            return False
+        self._data["gems"] = self.gems - amount
+        self.save()
+        return True
+
     def unlocked_skins(self) -> list[str]:
         skins = self._data.get("unlocked_skins", ["dino"])
         if "dino" not in skins:
             skins.insert(0, "dino")
         return list(skins)
+
+    def grant_skin(self, skin_id: str, save: bool = True) -> bool:
+        skins = self.unlocked_skins()
+        if skin_id in skins:
+            return False
+        skins.append(skin_id)
+        self._data["unlocked_skins"] = skins
+        if save:
+            self.save()
+        return True
 
     def unlock_skin(self, skin_id: str, cost: int) -> bool:
         skins = self.unlocked_skins()
@@ -331,6 +399,197 @@ class PlayerProfileStore:
         self.save()
         return True
 
+    def unlock_skin_with_gems(self, skin_id: str, cost_gems: int) -> bool:
+        skins = self.unlocked_skins()
+        if skin_id in skins:
+            return True
+        if cost_gems <= 0 or self.gems < cost_gems:
+            return False
+        self._data["gems"] = self.gems - cost_gems
+        skins.append(skin_id)
+        self._data["unlocked_skins"] = skins
+        self.save()
+        return True
+
+    # ==================== WORKSHOP PERMANENT UPGRADES ====================
+
+    def get_upgrade_level(self, upgrade_id: str) -> int:
+        return int(self._data.get("upgrades", {}).get(upgrade_id, 0))
+
+    def upgrade_stat(self, upgrade_id: str) -> tuple[bool, int]:
+        """Nâng 1 cấp chỉ số vĩnh viễn bằng Xu. Trả về (success, new_level)."""
+        from config.upgrades import UPGRADE_BY_ID
+
+        spec = UPGRADE_BY_ID.get(upgrade_id)
+        if spec is None:
+            return False, 0
+        upgrades = self._data.setdefault("upgrades", {})
+        cur = int(upgrades.get(upgrade_id, 0))
+        if cur >= spec.max_level:
+            return False, cur
+        cost = int(spec.costs[cur])
+        if self.coins < cost:
+            return False, cur
+        self._data["coins"] = self.coins - cost
+        upgrades[upgrade_id] = cur + 1
+        self.save()
+        return True, cur + 1
+
+    # ==================== STORY CAMPAIGN PROGRESSION ====================
+
+    def is_stage_unlocked(self, stage_id: str, ignore_dev: bool = False) -> bool:
+        if not ignore_dev and get_settings().dev_unlock_all:
+            return True
+        camp = self._data.get("campaign", {})
+        unlocked = camp.get("unlocked_stages", ["1-1"])
+        return stage_id == "1-1" or stage_id in unlocked
+
+    def get_stage_stars(self, stage_id: str) -> int:
+        camp = self._data.get("campaign", {})
+        return int(camp.get("stars", {}).get(stage_id, 0))
+
+    def total_campaign_stars(self) -> int:
+        camp = self._data.get("campaign", {})
+        return sum(int(v) for v in camp.get("stars", {}).values())
+
+    def is_story_cleared(self) -> bool:
+        camp = self._data.get("campaign", {})
+        return bool(camp.get("story_cleared", False))
+
+    def defeated_bosses(self) -> list[str]:
+        camp = self._data.get("campaign", {})
+        return list(camp.get("bosses_defeated", []))
+
+    def record_story_stage_clear(
+        self,
+        stage_id: str,
+        stars: int,
+        coins_earned: int,
+        gems_earned: int,
+        boss_id: str | None = None,
+        unlock_skin_id: str | None = None,
+        obstacles_dodged: int = 0,
+        skills_used: int = 0,
+        near_misses: int = 0,
+        fevers: int = 0,
+        map_id: str | None = None,
+    ) -> tuple[bool, list[dict[str, Any]], bool]:
+        """
+        Lưu kết quả qua màn Cốt Truyện, mở khóa màn kế tiếp, cộng Xu/Kim Cương, mở skin Cosmic Rex (6-3).
+        Trả về: (is_first_clear, newly_unlocked_achievements, skin_just_unlocked).
+        """
+        from config.campaign import get_next_stage_id
+
+        camp = self._data.setdefault(
+            "campaign",
+            {"unlocked_stages": ["1-1"], "stars": {}, "bosses_defeated": [], "story_cleared": False},
+        )
+        stars_map = camp.setdefault("stars", {})
+        prev_stars = int(stars_map.get(stage_id, 0))
+        is_first_clear = prev_stars == 0
+        stars_map[stage_id] = max(prev_stars, max(1, min(3, int(stars))))
+
+        unlocked = camp.setdefault("unlocked_stages", ["1-1"])
+        if stage_id not in unlocked:
+            unlocked.append(stage_id)
+        nxt = get_next_stage_id(stage_id)
+        if nxt is not None and nxt not in unlocked:
+            unlocked.append(nxt)
+
+        if boss_id:
+            bosses = camp.setdefault("bosses_defeated", [])
+            if boss_id not in bosses:
+                bosses.append(boss_id)
+
+        if stage_id == "6-3":
+            camp["story_cleared"] = True
+
+        skin_just_unlocked = False
+        if unlock_skin_id:
+            skin_just_unlocked = self.grant_skin(unlock_skin_id, save=False)
+
+        self._data["coins"] = self.coins + max(0, int(coins_earned))
+        self._data["gems"] = self.gems + max(0, int(gems_earned))
+        self._data["total_games"] = int(self._data.get("total_games", 0)) + 1
+        self._data["total_obstacles"] = int(self._data.get("total_obstacles", 0)) + max(0, int(obstacles_dodged))
+        self._data["total_skills_used"] = int(self._data.get("total_skills_used", 0)) + max(0, int(skills_used))
+        self._data["total_near_misses"] = int(self._data.get("total_near_misses", 0)) + max(0, int(near_misses))
+        self._data["total_fevers"] = int(self._data.get("total_fevers", 0)) + max(0, int(fevers))
+        if map_id:
+            played = set(self._data.get("maps_played", []))
+            played.add(map_id)
+            self._data["maps_played"] = sorted(played)
+
+        self.save()
+
+        from src.gameplay.daily_quests import update_daily_quest_progress
+        update_daily_quest_progress(
+            coins=coins_earned,
+            obstacles=obstacles_dodged,
+            skills=skills_used,
+            near_miss=near_misses,
+            fever=fevers,
+            story_clear=1,
+        )
+
+        newly = self._evaluate_achievements(score=self.get_best_human_score())
+        return is_first_clear, newly, skin_just_unlocked
+
+    # ==================== MONETIZATION / PURCHASES ====================
+
+    def has_removed_ads(self) -> bool:
+        return bool(self._data.get("purchases", {}).get("remove_ads", False))
+
+    def is_pack_purchased(self, pack_id: str) -> bool:
+        return pack_id in self._data.get("purchases", {}).get("packs_bought", [])
+
+    def record_pack_purchase(
+        self,
+        pack_id: str,
+        reward_coins: int = 0,
+        reward_gems: int = 0,
+        unlock_skin_id: str | None = None,
+        removes_ads: bool = False,
+    ) -> None:
+        purch = self._data.setdefault("purchases", {"remove_ads": False, "packs_bought": []})
+        bought = purch.setdefault("packs_bought", [])
+        if pack_id not in bought:
+            bought.append(pack_id)
+        if removes_ads:
+            purch["remove_ads"] = True
+        if reward_coins > 0:
+            self._data["coins"] = self.coins + int(reward_coins)
+        if reward_gems > 0:
+            self._data["gems"] = self.gems + int(reward_gems)
+        if unlock_skin_id:
+            self.grant_skin(unlock_skin_id, save=False)
+        self.save()
+
+    def _evaluate_achievements(self, score: int) -> list[dict[str, Any]]:
+        from src.gameplay.achievements import check_achievements
+
+        camp = self._data.get("campaign", {})
+        return check_achievements(
+            score=max(score, self.get_best_human_score()),
+            obstacles=int(self._data.get("total_obstacles", 0)),
+            games=int(self._data.get("total_games", 0)),
+            data=int(self._data.get("training_samples", 0)),
+            time_attack=int(self._data.get("best_time_attack_obstacles", 0)),
+            streak=int(self._data.get("best_win_streak", 0)),
+            maps_count=len(self._data.get("maps_played", [])),
+            chests=int(self._data.get("chests_opened", 0)),
+            skins=len(self.unlocked_skins()),
+            cyber_score=int(self._data.get("cyber_best", 0)),
+            double_jumps=int(self._data.get("total_double_jumps", 0)),
+            campaign_stages=len(camp.get("stars", {})),
+            campaign_stars=self.total_campaign_stars(),
+            bosses_defeated=len(camp.get("bosses_defeated", [])),
+            story_cleared=1 if camp.get("story_cleared", False) else 0,
+            skills_used=int(self._data.get("total_skills_used", 0)),
+            near_misses=int(self._data.get("total_near_misses", 0)),
+            fevers=int(self._data.get("total_fevers", 0)),
+        )
+
     def record_game_result(
         self,
         mode: str,
@@ -343,6 +602,9 @@ class PlayerProfileStore:
         chests_opened: int = 0,
         double_jumps_used: int = 0,
         cyber_score: int = 0,
+        skills_used: int = 0,
+        near_misses: int = 0,
+        fevers: int = 0,
     ) -> tuple[bool, list[dict[str, Any]]]:
         is_new_hs = self.update_highscore(mode, score)
         self._data["total_games"] = int(self._data.get("total_games", 0)) + 1
@@ -359,6 +621,12 @@ class PlayerProfileStore:
             self._data["total_double_jumps"] = int(self._data.get("total_double_jumps", 0)) + int(double_jumps_used)
         if cyber_score > int(self._data.get("cyber_best", 0)):
             self._data["cyber_best"] = int(cyber_score)
+        if skills_used > 0:
+            self._data["total_skills_used"] = int(self._data.get("total_skills_used", 0)) + int(skills_used)
+        if near_misses > 0:
+            self._data["total_near_misses"] = int(self._data.get("total_near_misses", 0)) + int(near_misses)
+        if fevers > 0:
+            self._data["total_fevers"] = int(self._data.get("total_fevers", 0)) + int(fevers)
         if mode == "time_attack":
             prev_ta = int(self._data.get("best_time_attack_obstacles", 0))
             if obstacles_dodged > prev_ta:
@@ -374,20 +642,16 @@ class PlayerProfileStore:
             self._data["training_samples"] = int(self._data.get("training_samples", 0)) + int(training_samples_added)
         self.save()
 
-        from src.gameplay.achievements import check_achievements
-        newly = check_achievements(
-            score=max(score, self.get_best_human_score()),
-            obstacles=self._data["total_obstacles"],
-            games=self._data["total_games"],
-            data=self._data["training_samples"],
-            time_attack=self._data["best_time_attack_obstacles"],
-            streak=self._data["best_win_streak"],
-            maps_count=len(self._data.get("maps_played", [])),
-            chests=int(self._data.get("chests_opened", 0)),
-            skins=len(self.unlocked_skins()),
-            cyber_score=int(self._data.get("cyber_best", 0)),
-            double_jumps=int(self._data.get("total_double_jumps", 0)),
+        from src.gameplay.daily_quests import update_daily_quest_progress
+        update_daily_quest_progress(
+            coins=coins_earned,
+            obstacles=obstacles_dodged,
+            skills=skills_used,
+            near_miss=near_misses,
+            fever=fevers,
         )
+
+        newly = self._evaluate_achievements(score=score)
         return is_new_hs, newly
 
 

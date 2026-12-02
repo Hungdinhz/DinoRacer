@@ -167,6 +167,14 @@ class WorldRenderer:
                     p[0] = (p[0] + w + 191.0) % w
                     p[1] = -10.0
                 pygame.draw.line(screen, color, (int(p[0]), int(p[1])), (int(p[0] + 3), int(p[1] - 14)), 2)
+            elif weather_type == "void_sparks":
+                p[0] -= 120.0 * spd * dt_step
+                p[1] += (-55.0 if sz % 2 == 0 else 45.0) * spd * dt_step
+                if p[0] < -8 or p[1] < -8 or p[1] > gy:
+                    p[0] = w + 10.0
+                    p[1] = (p[1] + 157.0) % max(1.0, gy)
+                c = color if sz % 2 == 0 else (195, 105, 255)
+                pygame.draw.circle(screen, c, (int(p[0]), int(p[1])), max(2, sz - 1))
 
     def draw_environment(
         self,

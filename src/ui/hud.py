@@ -207,6 +207,110 @@ class HUDRenderer:
         """Viền sáng xanh thời gian nhẹ khi kích hoạt Đồng Hồ Làm Chậm."""
         pygame.draw.rect(screen, (85, 225, 255), (0, 0, self.width, self.height), 6)
 
+    def draw_skill_and_fever_bars(
+        self,
+        screen: pygame.Surface,
+        skill_energy: float,
+        skill_active_ratio: float,
+        skill_name: str,
+        skill_color: Tuple[int, int, int],
+        fever_gauge: float,
+        fever_active_ratio: float,
+    ) -> None:
+        """Vẽ thanh Kỹ Năng Chủ Động (Q) & thanh FEVER gọn đẹp ở mép dưới giữa màn hình."""
+        bw, bh = 230, 22
+        cx = self.width // 2
+
+        # 1. Thanh Kỹ Năng Chủ Động (bên trái tâm)
+        sx = cx - bw - 18
+        sy = self.height - 46
+        ready = skill_energy >= gs.SKILL_MAX_ENERGY and skill_active_ratio <= 0.0
+        active = skill_active_ratio > 0.0
+        ratio = skill_active_ratio if active else max(0.0, min(1.0, skill_energy / gs.SKILL_MAX_ENERGY))
+        pygame.draw.rect(screen, (18, 22, 42), (sx, sy, bw, bh), border_radius=8)
+        fill_w = max(0, int(bw * ratio))
+        if fill_w > 0:
+            col = (255, 235, 90) if ready else skill_color
+            pygame.draw.rect(screen, col, (sx, sy, fill_w, bh), border_radius=8)
+        border = (255, 240, 120) if (ready or active) else (130, 148, 195)
+        pygame.draw.rect(screen, border, (sx, sy, bw, bh), 3 if (ready or active) else 1, border_radius=8)
+        lbl_str = (
+            f"[Q] {skill_name} — {t('skill_ready_tag')}"
+            if ready
+            else (f"{skill_name}!" if active else f"[Q] {skill_name} {int(ratio * 100)}%")
+        )
+        st = self.font_tiny.render(lbl_str, True, (255, 255, 255))
+        screen.blit(st, st.get_rect(center=(sx + bw // 2, sy - 12)))
+
+        # 2. Thanh FEVER Mode (bên phải tâm)
+        fx = cx + 18
+        fy = sy
+        f_active = fever_active_ratio > 0.0
+        f_ratio = fever_active_ratio if f_active else max(0.0, min(1.0, fever_gauge / gs.FEVER_MAX))
+        pygame.draw.rect(screen, (18, 22, 42), (fx, fy, bw, bh), border_radius=8)
+        ffill = max(0, int(bw * f_ratio))
+        if ffill > 0:
+            fcol = (255, 95, 195) if f_active else (255, 175, 45)
+            pygame.draw.rect(screen, fcol, (fx, fy, ffill, bh), border_radius=8)
+        pygame.draw.rect(screen, (255, 215, 85) if f_active else (130, 148, 195), (fx, fy, bw, bh), 2, border_radius=8)
+        flbl = t("fever_active_tag") if f_active else f"FEVER {int(f_ratio * 100)}%"
+        ft = self.font_tiny.render(flbl, True, (255, 230, 110) if f_active else (240, 242, 255))
+        screen.blit(ft, ft.get_rect(center=(fx + bw // 2, fy - 12)))
+
+    def draw_story_hud(
+        self,
+        screen: pygame.Surface,
+        hp: int,
+        max_hp: int,
+        stage_label: str,
+        progress_ratio: float,
+        boss_name: Optional[str] = None,
+        boss_hp: int = 0,
+        boss_max_hp: int = 1,
+        boss_enraged: bool = False,
+    ) -> None:
+        """HUD riêng cho Chế Độ Cốt Truyện: Tim HP, thanh tiến độ màn & thanh máu Boss."""
+        # Tim HP ngay dưới bảng điểm (trái)
+        hx = 20
+        hy = 166
+        heart_icon = _get_small_icon("heart", (24, 24))
+        for i in range(max_hp):
+            px = hx + i * 28
+            if i < hp:
+                if heart_icon is not None:
+                    screen.blit(heart_icon, (px, hy))
+                else:
+                    pygame.draw.circle(screen, (240, 58, 86), (px + 12, hy + 12), 10)
+            else:
+                pygame.draw.circle(screen, (55, 48, 72), (px + 12, hy + 12), 9)
+                pygame.draw.circle(screen, (110, 95, 130), (px + 12, hy + 12), 9, 2)
+
+        # Thanh Boss HP hoặc Thanh Tiến Độ Màn Chơi ở giữa trên cùng
+        cx = self.width // 2
+        if boss_name is not None:
+            bw, bh = 460, 24
+            bx, by = cx - bw // 2, 46
+            ratio = max(0.0, min(1.0, boss_hp / max(1, boss_max_hp)))
+            pygame.draw.rect(screen, (22, 16, 36), (bx, by, bw, bh), border_radius=10)
+            fill = max(0, int(bw * ratio))
+            col = (255, 55, 80) if boss_enraged else (235, 125, 45)
+            if fill > 0:
+                pygame.draw.rect(screen, col, (bx, by, fill, bh), border_radius=10)
+            pygame.draw.rect(screen, (255, 215, 85), (bx, by, bw, bh), 2, border_radius=10)
+            tag = f"{boss_name}  ({boss_hp}/{boss_max_hp})" + (f"  [{t('boss_enraged')}]" if boss_enraged else "")
+            nt = self.font_small.render(tag, True, (255, 225, 115) if not boss_enraged else (255, 120, 120))
+            screen.blit(nt, nt.get_rect(center=(cx, by - 16)))
+        else:
+            bw, bh = 380, 18
+            bx, by = cx - bw // 2, 46
+            ratio = max(0.0, min(1.0, progress_ratio))
+            pygame.draw.rect(screen, (20, 28, 52), (bx, by, bw, bh), border_radius=9)
+            fill = max(4, int(bw * ratio))
+            pygame.draw.rect(screen, (85, 225, 145), (bx, by, fill, bh), border_radius=9)
+            pygame.draw.rect(screen, (220, 235, 255), (bx, by, bw, bh), 2, border_radius=9)
+            lt = self.font_tiny.render(f"{stage_label}  —  {int(ratio * 100)}%", True, (245, 248, 255))
+            screen.blit(lt, lt.get_rect(center=(cx, by - 14)))
+
     def draw_milestone_and_toasts(self, screen: pygame.Surface) -> None:
         if self._biome_banner_text:
             txt = self.font_medium.render(self._biome_banner_text, True, self._biome_banner_color)

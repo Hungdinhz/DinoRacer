@@ -80,11 +80,16 @@ class TouchControlsOverlay:
             pygame.Rect(SCREEN_WIDTH - 187, SCREEN_HEIGHT - 232, 155, 82), "touch_sword", (225, 145, 35)
         )
         self.sword_btn.visible = False
+        self.skill_btn = TouchButton(
+            pygame.Rect(32, SCREEN_HEIGHT - 232, 155, 82), "touch_skill", (175, 75, 235)
+        )
+        self.skill_btn.visible = False
 
         self.jump_just_pressed = False
         self.jump_just_released = False
         self.duck_state_changed = False
         self.sword_just_pressed = False
+        self.skill_just_pressed = False
 
     def is_enabled(self) -> bool:
         mode = get_settings().touch_controls
@@ -99,11 +104,13 @@ class TouchControlsOverlay:
         self.jump_just_released = False
         self.duck_state_changed = False
         self.sword_just_pressed = False
+        self.skill_just_pressed = False
 
     def clear_all(self) -> None:
         self.duck_btn.clear()
         self.jump_btn.clear()
         self.sword_btn.clear()
+        self.skill_btn.clear()
         self.reset_frame_flags()
 
     @property
@@ -114,8 +121,9 @@ class TouchControlsOverlay:
     def is_jumping_held(self) -> bool:
         return self.jump_btn.is_pressed
 
-    def handle_event(self, event: pygame.event.Event, sword_charges: int = 0) -> bool:
+    def handle_event(self, event: pygame.event.Event, sword_charges: int = 0, skill_ready: bool = False) -> bool:
         self.sword_btn.visible = self.show_sword and sword_charges > 0
+        self.skill_btn.visible = skill_ready
         dm = get_display_manager()
 
         if event.type == pygame.FINGERDOWN:
@@ -134,6 +142,10 @@ class TouchControlsOverlay:
         return False
 
     def _handle_pointer_down(self, pointer_id: int | str, pos: Tuple[int, int]) -> bool:
+        if self.skill_btn.visible and self.skill_btn.rect.collidepoint(pos):
+            if self.skill_btn.press(pointer_id):
+                self.skill_just_pressed = True
+            return True
         if self.sword_btn.visible and self.sword_btn.rect.collidepoint(pos):
             if self.sword_btn.press(pointer_id):
                 self.sword_just_pressed = True
@@ -167,13 +179,18 @@ class TouchControlsOverlay:
             handled = True
         if self.sword_btn.release(pointer_id):
             handled = True
+        if self.skill_btn.release(pointer_id):
+            handled = True
         return handled
 
-    def draw(self, screen: pygame.Surface, sword_charges: int = 0) -> None:
+    def draw(self, screen: pygame.Surface, sword_charges: int = 0, skill_ready: bool = False) -> None:
         if not self.is_enabled():
             return
         self.sword_btn.visible = self.show_sword and sword_charges > 0
+        self.skill_btn.visible = skill_ready
         self.duck_btn.draw(screen)
         self.jump_btn.draw(screen)
         if self.sword_btn.visible:
             self.sword_btn.draw(screen, badge_text=f"{t('touch_sword')} x{sword_charges}")
+        if self.skill_btn.visible:
+            self.skill_btn.draw(screen, badge_text=t("touch_skill"))

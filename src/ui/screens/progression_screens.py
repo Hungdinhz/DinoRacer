@@ -88,14 +88,14 @@ def draw_stats_screen(router: "MenuRouter") -> None:
     profile = get_profile()
     d = profile.data
     rows = [
+        (t("stat_story_stars"), f"{profile.total_campaign_stars()} / 54"),
+        (t("stat_bosses_slain"), f"{len(profile.defeated_bosses())} / 6"),
         (t("stat_classic_best"), str(profile.get_highscore("classic"))),
         (t("stat_endless_best"), str(profile.get_highscore("endless"))),
         (t("stat_time_best"), str(profile.get_highscore("time_attack"))),
-        (t("stat_ai_best"), str(profile.get_highscore("ai"))),
         (t("stat_total_games"), str(d.get("total_games", 0))),
         (t("stat_total_obs"), str(d.get("total_obstacles", 0))),
-        (t("stat_coins"), str(profile.coins)),
-        (t("stat_win_streak"), str(d.get("best_win_streak", 0))),
+        (t("stat_coins"), f"{profile.coins} {t('coins_label')}  |  {profile.gems} {t('gems_label')}"),
     ]
     card = pygame.Rect(gs.SCREEN_WIDTH // 2 - 360, 134, 720, 470)
     pygame.draw.rect(router.screen, (26, 32, 54), card, border_radius=18)
@@ -135,22 +135,25 @@ def draw_info_screen(router: "MenuRouter") -> None:
         ("slowmo", t("item_slowmo_desc")),
         ("double_jump", t("item_double_jump_desc")),
         ("chest", t("item_chest_desc")),
+        ("energy_orb", t("item_energy_desc")),
+        ("fever_star", t("item_fever_desc")),
+        ("heart", t("item_heart_desc")),
     ]
     col_w = (card.width - 64) // 2
     for idx, (key, desc) in enumerate(items_info):
-        col = idx // 5
-        row = idx % 5
+        col = idx // 6
+        row = idx % 6
         ix = card.x + 26 + col * (col_w + 16)
-        iy = card.y + 92 + row * 76
-        box = pygame.Rect(ix, iy, col_w, 66)
+        iy = card.y + 88 + row * 65
+        box = pygame.Rect(ix, iy, col_w, 57)
         pygame.draw.rect(router.screen, (34, 42, 72), box, border_radius=10)
         icon = get_item_sprite(key)
         if icon is not None:
-            sm = pygame.transform.smoothscale(icon, (40, 40))
-            router.screen.blit(sm, (ix + 12, iy + 13))
-        l1, l2 = wrap_text_two_lines(router.font_tiny, desc, col_w - 72)
+            sm = pygame.transform.smoothscale(icon, (36, 36))
+            router.screen.blit(sm, (ix + 10, iy + 10))
+        l1, l2 = wrap_text_two_lines(router.font_tiny, desc, col_w - 64)
         s1 = router.font_tiny.render(l1, True, (238, 242, 255))
-        router.screen.blit(s1, (ix + 62, iy + (22 if not l2 else 12)))
+        router.screen.blit(s1, (ix + 54, iy + (18 if not l2 else 8)))
         if l2:
             s2 = router.font_tiny.render(l2, True, (205, 218, 240))
-            router.screen.blit(s2, (ix + 62, iy + 36))
+            router.screen.blit(s2, (ix + 54, iy + 30))

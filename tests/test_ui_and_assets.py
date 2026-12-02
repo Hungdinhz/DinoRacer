@@ -26,8 +26,8 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
                 g.update(dt=1 / 60)
                 g.draw(mouse_pos=(640, 360))
 
-        # Smoke test all biome HUD + weather rendering
-        for mid in ("desert", "volcano", "glacier", "cyber"):
+        # Smoke test all biome HUD + weather rendering (all 6 biomes including void_core)
+        for mid in ("desert", "volcano", "glacier", "cyber", "void_core"):
             gm = SoloGameSession(self.screen, mode="endless", map_id=mid)
             gm.show_tutorial = False
             gm.magnet_timer = 5.0
@@ -46,10 +46,13 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
             lane.draw(self.screen, 0)
         lane.flush_collected_data()
 
-        # Smoke test all 10 MenuRouter screens + paginated shop & map picker
+        # Smoke test all 13 MenuRouter screens + paginated shop (10 heroes across 3 pages) & map picker
         menu = MenuRouter(self.screen)
         for st in (
             MenuRouter.STATE_MAIN,
+            MenuRouter.STATE_CAMPAIGN,
+            MenuRouter.STATE_WORKSHOP,
+            MenuRouter.STATE_QUESTS,
             MenuRouter.STATE_SOLO,
             MenuRouter.STATE_AI_SELECT,
             MenuRouter.STATE_PVP_SETUP,
@@ -140,14 +143,34 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
             if cfg.special_sprite:
                 self.assertIsNotNone(load_image(cfg.special_sprite), f"Missing special sprite '{cfg.special_sprite}'")
 
-        # 3. All 9 snake_case items exist on disk with exact lowercase names and load cleanly
-        self.assertEqual(len(ITEM_FILES), 9)
+        # 3. All 12 snake_case items exist on disk with exact lowercase names and load cleanly
+        self.assertEqual(len(ITEM_FILES), 12)
         items_dir = get_resource_path("assets", "images", "items")
         disk_names = {p.name for p in items_dir.iterdir() if p.is_file()}
         for key, fname in ITEM_FILES.items():
             self.assertEqual(fname, fname.lower(), f"Item filename must be snake_case: {fname}")
             self.assertIn(fname, disk_names, f"Exact snake_case filename missing on disk: {fname}")
             self.assertIsNotNone(get_item_sprite(key), f"Failed to load item '{key}' ({fname})")
+
+        # 3b. All 6 Boss sheets (idle + enraged) and 8 Biome Hazard sprites load cleanly
+        from config.campaign import BOSS_CATALOG
+        from src.core.resources import get_boss_sheet, get_hazard_sprite
+
+        self.assertEqual(len(BOSS_CATALOG), 6)
+        for bid in BOSS_CATALOG:
+            self.assertEqual(len(get_boss_sheet(bid, False, 140, 140)), 4, f"Missing boss idle sheet: {bid}")
+            self.assertEqual(len(get_boss_sheet(bid, True, 140, 140)), 4, f"Missing boss enraged sheet: {bid}")
+        for hz_name in (
+            "bounce_pad",
+            "quicksand",
+            "platform_lava",
+            "platform_cyber",
+            "meteor",
+            "icicle",
+            "ice_boost",
+            "void_portal",
+        ):
+            self.assertIsNotNone(get_hazard_sprite(hz_name), f"Missing hazard sprite: {hz_name}")
 
         # 4. UI icons, font, audio, JSON AI models & entrypoint boot cleanly
         import main
@@ -160,7 +183,7 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
         self.assertTrue(get_resource_path("assets", "images", "ui", "app_icon.ico").exists())
         self.assertTrue(get_resource_path("assets", "fonts", "font_vn.ttf").exists())
         self.assertTrue(get_resource_path("config", "neat_config.txt").exists())
-        for track in ("music_menu", "music_gameplay"):
+        for track in ("music_menu", "music_gameplay", "music_boss"):
             has_track = (
                 get_resource_path("assets", "audio", "music", f"{track}.ogg").exists()
                 or get_resource_path("assets", "audio", "music", f"{track}.wav").exists()
@@ -187,6 +210,14 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
             "slowmo_start",
             "double_jump",
             "chest_open",
+            "skill_activate",
+            "laser_beam",
+            "fever_start",
+            "near_miss",
+            "boss_warning",
+            "boss_hit",
+            "boss_defeat",
+            "bounce_pad",
         ):
             self.assertTrue(
                 get_resource_path("assets", "audio", "sfx", f"{sfx}.wav").exists(),

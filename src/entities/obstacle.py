@@ -239,6 +239,13 @@ class SpecialGroundObstacle(Cactus):
                 (int(self.x + 14), int(self.y + 12), self.width - 28, self.height - 22),
                 2, border_radius=4,
             )
+        elif self.variant == "void_rift":
+            col = (255, 205, 80) if math.sin(self._pulse_phase) > 0.0 else (185, 85, 255)
+            pygame.draw.ellipse(
+                screen, col,
+                (int(self.x + 8), int(self.y + 8), self.width - 16, self.height - 16),
+                2,
+            )
 
 
 class Bird(Obstacle):

@@ -18,9 +18,24 @@ from src.core.resources import play_sound
 from src.core.storage import get_profile, get_settings
 from src.core.utils import GO_DANGER, GO_RED, PARTICLE_COLORS, get_overlay_surface
 from src.entities.dino import Dino
+from src.entities.hazards import (
+    BiomeHazard,
+    BouncePad,
+    ElevatedPlatform,
+    IceBoostPad,
+    LowGravityZone,
+    QuicksandZone,
+    VoidPortal,
+    WindGustController,
+    spawn_biome_hazard,
+)
 from src.entities.items import (
     Coin,
+    CounterOrbItem,
     DoubleJumpItem,
+    EnergyOrbItem,
+    FeverStarItem,
+    HeartItem,
     MagnetItem,
     MysteryChestItem,
     Shield,
@@ -39,6 +54,8 @@ from src.entities.obstacle import (
     obstacle_conflicts_with_items,
 )
 from src.entities.particles import DustParticle, FloatingText, Particle
+from src.entities.projectiles import HeroProjectile
+from src.gameplay.skills import FeverController, SkillController
 from src.ui import UILayer
 from src.ui.touch import TouchControlsOverlay
 
@@ -89,9 +106,36 @@ class SoloGameSession:
 
         self.obstacles: list = []
         self.items: list = []
+        self.hazards: list[BiomeHazard] = []
+        self.hero_projectiles: list[HeroProjectile] = []
         self.particles: list[Particle] = []
         self.dust_particles: list[DustParticle] = []
         self.floating_texts: list[FloatingText] = []
+
+        # Permanent Workshop Upgrades (Lv.0 -> Lv.5)
+        self._upg_skill_charge_mult: float = 1.0 + 0.12 * profile.get_upgrade_level("skill_charge")
+        self._upg_boss_dmg_mult: float = 1.0 + 0.15 * profile.get_upgrade_level("boss_damage")
+        self._upg_buff_dur_mult: float = 1.0 + 0.10 * profile.get_upgrade_level("buff_duration")
+        self._upg_passive_magnet: float = 32.0 * profile.get_upgrade_level("coin_magnet")
+        self._upg_coin_bonus_mult: float = 1.0 + 0.10 * profile.get_upgrade_level("coin_bonus")
+
+        self.skill = SkillController(
+            skin,
+            charge_mult=self._upg_skill_charge_mult,
+            boss_dmg_mult=self._upg_boss_dmg_mult,
+        )
+        self.fever = FeverController()
+        self.wind_gust = WindGustController()
+        self.hazards_enabled: bool = not self.is_ai_mode
+        self.hazard_spawn_rate: float = 0.34
+        self.distance_traveled: float = 0.0
+        self.elapsed_time: float = 0.0
+        self._ice_boost_timer: float = 0.0
+        self._quicksand_slow: bool = False
+        self.last_hazard_x: float = float(gs.SCREEN_WIDTH + 600)
+        self.next_hazard_distance: float = 1050.0
+        self._rng = random.Random()
+        self._speed_scale_override: float = 1.0
 
         self.score: int = gs.INITIAL_SCORE
         self.highscore: int = profile.get_highscore(self.mode)
@@ -179,6 +223,10 @@ class SoloGameSession:
 
         if obstacle_conflicts_with_items(obs.x, obs.y, obs.width, obs.height, self.items):
             return
+        for hz in self.hazards:
+            if hz.kind in ("bounce_pad", "lava_pit", "timed_laser", "void_portal", "quicksand"):
+                if (obs.x + obs.width + 95) > hz.x and (obs.x - 95) < (hz.x + hz.width):
+                    return
 
         self.obstacles.append(obs)
         self.last_obstacle_x = obs.x
@@ -188,6 +236,39 @@ class SoloGameSession:
             min_gap += 45.0
             max_gap += 45.0
         self.next_spawn_distance = random.uniform(min_gap, max_gap)
+
+    def _spawn_hazard(self) -> None:
+        """Sinh cơ chế địa hình/bẫy tương tác đặc trưng theo từng bản đồ."""
+        if not self.hazards_enabled or self.hazard_spawn_rate <= 0.0:
+            return
+        if self.last_hazard_x > gs.SCREEN_WIDTH - self.next_hazard_distance:
+            return
+        spawn_x = float(gs.SCREEN_WIDTH + 140)
+        # Tránh đè lên chướng ngại vật đang có ngay vùng sinh
+        for obs in self.obstacles:
+            if (spawn_x + 280) > obs.x and (spawn_x - 100) < (obs.x + obs.width):
+                return
+
+        if self._rng.random() <= self.hazard_spawn_rate:
+            new_hazards, coin_coords = spawn_biome_hazard(
+                self.map_id, spawn_x, self.game_speed, ground_y=gs.GROUND_Y, rng=self._rng
+            )
+            if new_hazards:
+                self.hazards.extend(new_hazards)
+                candidates = [
+                    Coin(cx, self.game_speed, ground_y=gs.GROUND_Y, y_offset=cy)
+                    for cx, cy in coin_coords
+                ]
+                if candidates and all(
+                    not item_rect_conflicts_with_obstacles(c.get_rect(), self.obstacles, pad_x=80, pad_y=36)
+                    for c in candidates
+                ):
+                    self.items.extend(candidates)
+                self.last_hazard_x = spawn_x + 260.0
+                self.next_hazard_distance = self._rng.uniform(760.0, 1280.0)
+                return
+        self.last_hazard_x = spawn_x
+        self.next_hazard_distance = self._rng.uniform(420.0, 680.0)
 
     def _spawn_item(self) -> None:
         if self.last_coin_x <= gs.SCREEN_WIDTH - self.next_coin_distance:
@@ -266,6 +347,171 @@ class SoloGameSession:
         play_sound("sword_slash", volume=0.85)
         return self._apply_active_sword_slash()
 
+    def try_activate_skill(self) -> bool:
+        """Kích hoạt Kỹ Năng Chủ Động (Q / E / Shift / Touch SKILL) khi thanh Năng Lượng đầy 100%."""
+        if self.game_over or self.game_won or self.paused or self.show_tutorial:
+            return False
+        ok, spawned = self.skill.activate(self.dino)
+        if not ok:
+            return False
+        if spawned:
+            self.hero_projectiles.extend(spawned)
+        self.shake_timer = max(self.shake_timer, 0.22)
+        self._spawn_burst(
+            self.dino.x + self.dino.width * 0.5,
+            self.dino.y + self.dino.height * 0.5,
+            [self.skill.skill_color, (255, 255, 255)],
+            count=24,
+            speed_scale=1.25,
+        )
+        skill_label = t(self.skill.meta.get("skill_name_key", "skill_primal_roar"))
+        self.floating_texts.append(
+            FloatingText(self.dino.x - 10, self.dino.y - 36, f"{skill_label}!", self.skill.skill_color)
+        )
+        return True
+
+    def _on_counter_orb_collected(self, ix: float, iy: float) -> None:
+        """Hook cho Story Boss Arena: bắn Lõi Phản Công truy đuổi Boss."""
+        self.skill.add_energy(20.0)
+        self._add_score(10)
+
+    def _on_heart_collected(self, ix: float, iy: float) -> None:
+        """Hook cho Story Mode: hồi +1 Tim (ở Solo thưởng +15 điểm & nạp Skill)."""
+        self._add_score(15)
+        self.skill.add_energy(20.0)
+        self.floating_texts.append(FloatingText(ix - 30, iy - 24, "+15 PTS", (255, 110, 140)))
+
+    def _on_lethal_hit(self, source_obj=None) -> bool:
+        """Trả về True nếu trận đấu kết thúc ngay (Solo), False nếu còn sống (Story còn Tim)."""
+        self.game_over = True
+        return True
+
+    def _update_hazards(self, dt: float) -> None:
+        """Cập nhật toàn bộ cơ chế địa hình/bẫy của 6 bản đồ & tương tác với nhân vật."""
+        self.wind_gust.update(dt, enabled=(self.map_id == "desert"))
+        if self._ice_boost_timer > 0.0:
+            self._ice_boost_timer = max(0.0, self._ice_boost_timer - dt)
+
+        self._quicksand_slow = False
+        in_low_grav = False
+        support_y: int | None = None
+        dino_rect = self.dino.get_rect()
+        dino_feet_y = self.dino.y + self.dino.height
+
+        for hz in list(self.hazards):
+            hz.speed = self.game_speed
+            hz.update(dt)
+            hr = hz.get_rect()
+
+            if isinstance(hz, ElevatedPlatform):
+                # Cho phép đáp & chạy lên bệ đá / đường ray trên cao!
+                horiz_overlap = (dino_rect.right > hr.left + 8) and (dino_rect.left < hr.right - 8)
+                if horiz_overlap and self.dino.vel_y >= 0.0 and (dino_feet_y <= hr.top + 26) and (dino_feet_y >= hr.top - 18):
+                    if support_y is None or hr.top < support_y:
+                        support_y = hr.top
+            elif isinstance(hz, BouncePad):
+                if not hz.triggered and dino_rect.colliderect(hr) and self.dino.vel_y >= -2.0:
+                    hz.trigger_bounce()
+                    self.dino.bounce(gs.JUMP_VELOCITY * 1.48)
+                    play_sound("bounce_pad", volume=0.8)
+                    self._spawn_burst(
+                        hz.x + hz.width * 0.5, hz.y + 8,
+                        [(255, 95, 110), (255, 230, 120), (255, 255, 255)], count=14, speed_scale=0.9,
+                    )
+                    self.floating_texts.append(FloatingText(hz.x - 10, hz.y - 24, "BOUNCE!", (255, 215, 95)))
+            elif isinstance(hz, QuicksandZone):
+                if self.dino.is_on_ground and dino_rect.colliderect(hr.inflate(0, 10)):
+                    self._quicksand_slow = True
+            elif isinstance(hz, IceBoostPad):
+                if not hz.triggered and dino_rect.colliderect(hr.inflate(0, 8)):
+                    hz.triggered = True
+                    self._ice_boost_timer = 1.35
+                    self.dino.invuln_timer = max(self.dino.invuln_timer, 0.45)
+                    self._add_score(6)
+                    self._spawn_burst(hz.x + hz.width * 0.5, hz.y, [(100, 235, 255), (255, 255, 255)], count=14)
+                    self.floating_texts.append(FloatingText(hz.x, hz.y - 26, "ICE BOOST!", (120, 240, 255)))
+                    play_sound("item_pickup", volume=0.7)
+            elif isinstance(hz, LowGravityZone):
+                if dino_rect.colliderect(hr):
+                    in_low_grav = True
+            elif isinstance(hz, VoidPortal):
+                if not hz.triggered and dino_rect.colliderect(hr):
+                    hz.triggered = True
+                    self.dino.y = float(gs.GROUND_Y - 170 - self.dino.height)
+                    self.dino.vel_y = -6.0
+                    self.dino.is_jumping = True
+                    self.dino.is_on_ground = False
+                    self.dino.invuln_timer = max(self.dino.invuln_timer, 0.55)
+                    self.skill.add_energy(15.0)
+                    self._spawn_burst(
+                        hz.x + hz.width * 0.5, hz.y + hz.height * 0.5,
+                        [(195, 95, 255), (255, 215, 85), (255, 255, 255)], count=20,
+                    )
+                    self.floating_texts.append(FloatingText(hz.x - 10, hz.y - 20, "WARP!", (220, 150, 255)))
+                    play_sound("skill_activate", volume=0.7)
+
+        self.dino.set_support_floor(support_y)
+        self.dino.zone_gravity_mult = 0.58 if in_low_grav else 1.0
+        self.hazards = [h for h in self.hazards if not h.is_off_screen()]
+
+    def _update_skill_and_projectiles(self, dt: float) -> None:
+        """Cập nhật SkillController, trạng thái biến hình Dino, đạn Hero & FEVER Mode."""
+        new_projs = self.skill.update(dt, self.dino)
+        if new_projs:
+            self.hero_projectiles.extend(new_projs)
+        self.fever.update(dt)
+
+        # Đồng bộ trạng thái hình ảnh / vật lý lên Dino
+        self.dino.phantom_mode = self.skill.is_phantom_mode
+        self.dino.colossal_mode = self.skill.is_colossal_mode
+        self.dino.flight_mode = self.skill.is_flight_mode
+
+        # Quét phá chướng ngại vật bằng vùng sát thương của Active Skill
+        dmg_zone = self.skill.get_damage_zone(self.dino)
+        if dmg_zone is not None:
+            for obs in list(self.obstacles):
+                obs_box = pygame.Rect(int(obs.x), int(obs.y), int(obs.width), int(obs.height))
+                if dmg_zone.colliderect(obs_box):
+                    self._destroy_obstacle_with_bonus(obs, bonus_coins=1, color=self.skill.skill_color)
+
+        # Cập nhật đạn Hero (Phi tiêu Ninja, Sao băng Supernova, Lõi Phản Công)
+        target_pos = self._get_projectile_target()
+        for proj in list(self.hero_projectiles):
+            proj.update(dt, target_pos=target_pos)
+            if not proj.alive:
+                continue
+            pr = proj.get_rect()
+            for obs in list(self.obstacles):
+                obs_box = pygame.Rect(int(obs.x), int(obs.y), int(obs.width), int(obs.height))
+                if pr.colliderect(obs_box):
+                    self._destroy_obstacle_with_bonus(obs, bonus_coins=1, color=proj.color)
+                    if not proj.pierce:
+                        proj.alive = False
+                        break
+        self.hero_projectiles = [p for p in self.hero_projectiles if p.alive]
+
+    def _get_projectile_target(self) -> tuple[float, float] | None:
+        """Hook để Story Boss Arena cung cấp tọa độ Boss cho đạn truy đuổi."""
+        return None
+
+    def _destroy_obstacle_with_bonus(
+        self,
+        obs,
+        bonus_coins: int = 1,
+        color: tuple[int, int, int] = (255, 220, 85),
+    ) -> None:
+        if obs not in self.obstacles:
+            return
+        ox = obs.x + obs.width * 0.5
+        oy = obs.y + obs.height * 0.5
+        self.obstacles.remove(obs)
+        self.obstacles_dodged += 1
+        self._add_score(4)
+        if bonus_coins > 0:
+            self.coins_earned += bonus_coins
+        self._spawn_burst(ox, oy, [color, (255, 240, 140), (255, 255, 255)], count=14)
+        self.shake_timer = max(self.shake_timer, 0.12)
+
     def _add_score(self, points: int) -> None:
         self.score += int(points)
         milestone = (self.score // gs.MILESTONE_STEP) * gs.MILESTONE_STEP
@@ -283,9 +529,12 @@ class SoloGameSession:
             self.ui.trigger_biome_banner(t(self.map_cfg.name_key), self.map_cfg.accent_color)
 
     def _apply_magnet_pull(self, dt: float) -> None:
-        if self.magnet_timer <= 0.0:
+        if self.magnet_timer > 0.0:
+            radius = gs.MAGNET_RADIUS + float(self.dino.passive.get("magnet_radius_bonus", 0.0)) + self._upg_passive_magnet
+        elif self._upg_passive_magnet > 0.0:
+            radius = self._upg_passive_magnet + 36.0
+        else:
             return
-        radius = gs.MAGNET_RADIUS + float(self.dino.passive.get("magnet_radius_bonus", 0.0))
         cx = self.dino.x + self.dino.width * 0.5
         cy = self.dino.y + self.dino.height * 0.5
         r2 = radius * radius
@@ -302,13 +551,27 @@ class SoloGameSession:
                 it.base_y += (dy / dist) * pull
                 it.y = it.base_y
 
+    def _trigger_fever_fx(self) -> None:
+        self.shake_timer = max(self.shake_timer, 0.24)
+        self._spawn_burst(
+            self.dino.x + self.dino.width * 0.5,
+            self.dino.y + self.dino.height * 0.5,
+            [(255, 225, 75), (255, 110, 195), (90, 240, 255)],
+            count=28,
+            speed_scale=1.3,
+        )
+        self.floating_texts.append(
+            FloatingText(self.dino.x - 10, self.dino.y - 42, t("float_fever"), (255, 225, 80))
+        )
+
     def check_items(self) -> None:
         dino_rect = self.dino.get_rect()
         passive = self.dino.passive
+        dur_mult = self._upg_buff_dur_mult
         for it in list(self.items):
             if not dino_rect.colliderect(it.get_rect()):
                 continue
-            mult = 2 if self.x2_timer > 0.0 else 1
+            mult = 2 if (self.x2_timer > 0.0 or self.fever.is_active) else 1
             ix = it.x + it.width * 0.5
             iy = it.y + it.height * 0.5
             if isinstance(it, Coin):
@@ -322,22 +585,25 @@ class SoloGameSession:
                 )
                 self._add_score(it.bonus_points * mult)
                 self.coins_earned += (1 + bonus_coin) * mult
+                self.skill.add_energy(gs.SKILL_COIN_CHARGE)
+                if self.fever.add_gauge(gs.FEVER_COIN_GAIN):
+                    self._trigger_fever_fx()
                 self._spawn_burst(ix, iy, [(255, 215, 0), (255, 245, 140)], count=8, speed_scale=0.6)
                 play_sound("coin", volume=0.7)
             elif isinstance(it, Shield):
                 self.dino.has_shield = True
-                self.shield_timer = gs.SHIELD_BUFF_DURATION + float(passive.get("shield_bonus_sec", 0.0))
+                self.shield_timer = (gs.SHIELD_BUFF_DURATION + float(passive.get("shield_bonus_sec", 0.0))) * dur_mult
                 self._add_score(it.bonus_points)
                 self._spawn_burst(ix, iy, [(70, 210, 255), (200, 245, 255)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
             elif isinstance(it, SpeedItem):
-                self.speed_timer = gs.SPEED_BUFF_DURATION + float(passive.get("speed_bonus_sec", 0.0))
+                self.speed_timer = (gs.SPEED_BUFF_DURATION + float(passive.get("speed_bonus_sec", 0.0))) * dur_mult
                 self.slowmo_timer = 0.0
                 self._add_score(it.bonus_points)
                 self._spawn_burst(ix, iy, [(255, 120, 40), (255, 220, 80)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
             elif isinstance(it, X2Item):
-                self.x2_timer = gs.X2_BUFF_DURATION + float(passive.get("x2_bonus_sec", 0.0))
+                self.x2_timer = (gs.X2_BUFF_DURATION + float(passive.get("x2_bonus_sec", 0.0))) * dur_mult
                 self._add_score(it.bonus_points)
                 self._spawn_burst(ix, iy, [(185, 95, 255), (240, 175, 255)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
@@ -347,14 +613,14 @@ class SoloGameSession:
                 self._spawn_burst(ix, iy, [(220, 230, 250), (255, 215, 90)], count=12, speed_scale=0.7)
                 play_sound("item_pickup", volume=0.8)
             elif isinstance(it, MagnetItem):
-                self.magnet_timer = gs.MAGNET_BUFF_DURATION
+                self.magnet_timer = gs.MAGNET_BUFF_DURATION * dur_mult
                 self.dino.magnet_active = True
                 self._add_score(it.bonus_points)
                 self._spawn_burst(ix, iy, [(255, 200, 60), (235, 65, 75)], count=14, speed_scale=0.8)
                 self.floating_texts.append(FloatingText(ix - 40, iy - 24, t("float_magnet"), (255, 220, 80)))
                 play_sound("magnet_pickup", volume=0.8)
             elif isinstance(it, SlowMoItem):
-                dur = gs.SLOWMO_BUFF_DURATION + float(passive.get("slowmo_bonus_sec", 0.0))
+                dur = (gs.SLOWMO_BUFF_DURATION + float(passive.get("slowmo_bonus_sec", 0.0))) * dur_mult
                 if self.dino.is_jumping:
                     self._slowmo_pending = max(self._slowmo_pending, dur)
                 else:
@@ -365,9 +631,9 @@ class SoloGameSession:
                 self.floating_texts.append(FloatingText(ix - 40, iy - 24, t("float_slowmo"), (115, 235, 255)))
                 play_sound("slowmo_start", volume=0.8)
             elif isinstance(it, DoubleJumpItem):
-                self.double_jump_timer = gs.DOUBLE_JUMP_BUFF_DURATION + float(
-                    passive.get("double_jump_bonus_sec", 0.0)
-                )
+                self.double_jump_timer = (
+                    gs.DOUBLE_JUMP_BUFF_DURATION + float(passive.get("double_jump_bonus_sec", 0.0))
+                ) * dur_mult
                 self.dino.double_jump_enabled = True
                 self._add_score(it.bonus_points)
                 self._spawn_burst(ix, iy, [(120, 245, 210), (240, 255, 255)], count=14, speed_scale=0.8)
@@ -375,6 +641,28 @@ class SoloGameSession:
                     FloatingText(ix - 40, iy - 24, t("float_double_jump"), (125, 250, 210))
                 )
                 play_sound("item_pickup", volume=0.8)
+            elif isinstance(it, EnergyOrbItem):
+                self.skill.add_energy(gs.SKILL_ORB_CHARGE)
+                self._add_score(it.bonus_points)
+                self._spawn_burst(ix, iy, [(85, 235, 255), (255, 255, 255)], count=14, speed_scale=0.85)
+                self.floating_texts.append(FloatingText(ix - 42, iy - 24, t("float_energy"), (95, 240, 255)))
+                play_sound("item_pickup", volume=0.85)
+            elif isinstance(it, FeverStarItem):
+                self._add_score(it.bonus_points)
+                self._spawn_burst(ix, iy, [(255, 220, 75), (255, 115, 195), (255, 255, 255)], count=16, speed_scale=0.9)
+                if self.fever.add_gauge(gs.FEVER_STAR_GAIN):
+                    self._trigger_fever_fx()
+                else:
+                    self.floating_texts.append(FloatingText(ix - 38, iy - 24, "+FEVER!", (255, 215, 85)))
+                play_sound("item_pickup", volume=0.85)
+            elif isinstance(it, HeartItem):
+                self._spawn_burst(ix, iy, [(255, 85, 115), (255, 200, 215)], count=14, speed_scale=0.8)
+                self._on_heart_collected(ix, iy)
+                play_sound("item_pickup", volume=0.85)
+            elif isinstance(it, CounterOrbItem):
+                self._spawn_burst(ix, iy, [(255, 190, 60), (255, 95, 65), (255, 255, 255)], count=16, speed_scale=1.0)
+                self._on_counter_orb_collected(ix, iy)
+                play_sound("skill_activate", volume=0.8)
             elif isinstance(it, MysteryChestItem):
                 self.chests_opened += 1
                 self._add_score(it.bonus_points)
@@ -403,36 +691,75 @@ class SoloGameSession:
                 play_sound("chest_open", volume=0.85)
             self.items.remove(it)
 
-    def check_collision(self) -> bool:
-        """Kiểm tra va chạm pixel-perfect (có cache mask). Trả về True khi va chạm chí mạng."""
-        if self.dino.invuln_timer > 0.0:
+    def _try_absorb_or_take_hit(self, source_obj=None) -> bool:
+        """Xử lý Khiên chắn hoặc gọi _on_lethal_hit. Trả về True nếu trận đấu chấm dứt."""
+        if self.dino.has_shield:
+            self.dino.trigger_shield_break()
+            self.shield_timer = 0.0
+            cx = self.dino.x + self.dino.width * 0.5
+            cy = self.dino.y + self.dino.height * 0.5
+            self._spawn_burst(cx, cy, [(90, 225, 255), (255, 255, 255)], count=18)
+            if source_obj in self.obstacles:
+                self.obstacles.remove(source_obj)
+            self.shake_timer = 0.22
             return False
+        return self._on_lethal_hit(source_obj)
 
+    def check_collision(self) -> bool:
+        """Kiểm tra va chạm pixel-perfect (có hỗ trợ FEVER, Active Skills & Biome Hazards)."""
         dino_rect = self.dino.get_rect()
         dino_mask, dx, dy = self.dino.get_mask_info()
 
         for obs in list(self.obstacles):
             if not dino_rect.colliderect(obs.get_rect()):
                 continue
+
+            # Trạng thái FEVER: húc vỡ mọi chướng ngại vật biến thành Xu thưởng!
+            if self.fever.is_active:
+                self._destroy_obstacle_with_bonus(obs, bonus_coins=2, color=(255, 225, 75))
+                self.floating_texts.append(FloatingText(obs.x, obs.y - 18, "+2 XU!", (255, 225, 80)))
+                continue
+
+            # Ghost Knight: Lướt Bóng Ma xuyên qua vật cản nhận điểm & xu!
+            if self.skill.is_phantom_mode:
+                oid = id(obs)
+                if oid not in self.skill._phased_obs_ids:
+                    self.skill._phased_obs_ids.add(oid)
+                    self._add_score(15)
+                    self.coins_earned += 3
+                    self.floating_texts.append(FloatingText(obs.x, obs.y - 16, "PHASE +15!", (200, 130, 255)))
+                continue
+
+            # Ice Dino: Đóng Băng Tuyệt Đối -> chạm vào là đập vỡ băng lấy xu!
+            if self.skill.is_frozen_world:
+                self._destroy_obstacle_with_bonus(obs, bonus_coins=2, color=(120, 240, 255))
+                self.floating_texts.append(FloatingText(obs.x, obs.y - 18, "SHATTER!", (130, 240, 255)))
+                continue
+
+            # Các kỹ năng bất tử khác (Inferno Dash, Colossal Slime, Thunder Blink, Supernova, Cosmic Flight)
+            if self.skill.is_invincible:
+                self._destroy_obstacle_with_bonus(obs, bonus_coins=1, color=self.skill.skill_color)
+                continue
+
+            if self.dino.invuln_timer > 0.0:
+                continue
+
             hit = True
             obs_mask, ox, oy = obs.get_mask_info()
             if dino_mask is not None and obs_mask is not None:
                 hit = dino_mask.overlap(obs_mask, (ox - dx, oy - dy)) is not None
             if hit:
-                if self.dino.has_shield:
-                    self.dino.trigger_shield_break()
-                    self.shield_timer = 0.0
-                    self._spawn_burst(
-                        obs.x + obs.width * 0.5,
-                        obs.y + obs.height * 0.5,
-                        [(90, 225, 255), (255, 255, 255)],
-                        count=18,
-                    )
-                    self.obstacles.remove(obs)
-                    self.shake_timer = 0.22
-                    return False
-                self.game_over = True
-                return True
+                if self._try_absorb_or_take_hit(obs):
+                    return True
+
+        # Kiểm tra va chạm với bẫy địa hình gây sát thương (Hố dung nham, Thiên thạch/Nhũ băng rơi, Cổng Laser)
+        if not self.fever.is_active and not self.skill.is_invincible and not self.skill.is_phantom_mode and self.dino.invuln_timer <= 0.0:
+            for hz in list(self.hazards):
+                if not hz.damaging:
+                    continue
+                if dino_rect.colliderect(hz.get_rect()):
+                    if self._try_absorb_or_take_hit(hz):
+                        return True
         return False
 
     def _finalize_run(self, won: bool = False, timeout: bool = False) -> None:
@@ -442,6 +769,9 @@ class SoloGameSession:
         self._result_recorded = True
         self.game_won = won
         self.ended_by_timeout = timeout
+
+        if self._upg_coin_bonus_mult > 1.0 and self.coins_earned > 0:
+            self.coins_earned = int(round(self.coins_earned * self._upg_coin_bonus_mult))
 
         if won:
             play_sound("victory", volume=0.85)
@@ -477,6 +807,9 @@ class SoloGameSession:
                 chests_opened=self.chests_opened,
                 double_jumps_used=self.double_jumps_used,
                 cyber_score=self.score if "cyber" in self.maps_visited else 0,
+                skills_used=self.skill.uses_count,
+                near_misses=self.fever.near_miss_count,
+                fevers=self.fever.triggers_count,
             )
             self.is_new_record = is_new
             self.highscore = get_profile().get_highscore(self.mode)
@@ -551,21 +884,37 @@ class SoloGameSession:
             * (1.2 if self.mode == "endless" else 1.0)
             * self.difficulty_mult
             * self.map_cfg.speed_mult
+            * self._speed_scale_override
         )
         base_speed = min(
             (gs.OBSTACLE_SPEED_MIN + (self.score // gs.SPEED_INCREASE_INTERVAL) * gs.SPEED_INCREASE_AMOUNT)
             * self.difficulty_mult
-            * self.map_cfg.speed_mult,
+            * self.map_cfg.speed_mult
+            * self._speed_scale_override,
             max_spd,
         )
         speed_factor = 1.0
         if self.slowmo_timer > 0.0:
-            speed_factor = gs.SLOWMO_SPEED_MULTIPLIER
+            speed_factor *= gs.SLOWMO_SPEED_MULTIPLIER
         elif self.speed_timer > 0.0:
-            speed_factor = gs.SPEED_BUFF_MULTIPLIER
+            speed_factor *= gs.SPEED_BUFF_MULTIPLIER
+        if self.skill.is_frozen_world:
+            speed_factor *= 0.28
+        else:
+            speed_factor *= self.skill.speed_multiplier
+        if self.fever.is_active:
+            speed_factor *= 1.24
+        speed_factor *= self.wind_gust.speed_mult
+        if self._ice_boost_timer > 0.0:
+            speed_factor *= 1.24
+        if self._quicksand_slow:
+            speed_factor *= 0.68
         self.game_speed = base_speed * speed_factor
 
+        self.elapsed_time += dt
+        self._update_hazards(dt)
         self.dino.update(jump_held=jump_held, dt=dt)
+        self._update_skill_and_projectiles(dt)
         if self.dino.just_double_jumped:
             self.double_jumps_used += 1
             self._spawn_burst(
@@ -591,19 +940,35 @@ class SoloGameSession:
                 self.dust_particles.append(DustParticle(self.dino.x + 18, self.dino.ground_y - 4, color=col))
 
         step = dt * gs.REF_FPS
+        self.distance_traveled += self.game_speed * step
         self.last_obstacle_x -= self.game_speed * step
         self.last_coin_x -= self.game_speed * step
         self.last_powerup_x -= self.game_speed * step
+        self.last_hazard_x -= self.game_speed * step
         self._spawn_obstacle()
         self._spawn_item()
+        self._spawn_hazard()
 
+        dino_rect = self.dino.get_rect()
         for obs in self.obstacles:
             obs.speed = self.game_speed
             obs.update(dt=dt)
+            if not self.fever.is_active and not self.skill.is_invincible and self.fever.check_near_miss(dino_rect, obs):
+                self._add_score(5)
+                self.skill.add_energy(gs.SKILL_NEAR_MISS_CHARGE)
+                if self.fever.add_gauge(gs.FEVER_NEAR_MISS_GAIN):
+                    self._trigger_fever_fx()
+                else:
+                    self.floating_texts.append(
+                        FloatingText(self.dino.x + 10, self.dino.y - 26, t("float_near_miss"), (255, 165, 230))
+                    )
             if not obs.passed and (obs.x + obs.width) < self.dino.x:
                 obs.passed = True
                 self.obstacles_dodged += 1
                 self.combo_count += 1
+                self.skill.add_energy(gs.SKILL_DODGE_CHARGE)
+                if self.fever.add_gauge(gs.FEVER_DODGE_GAIN):
+                    self._trigger_fever_fx()
                 new_mult = min(
                     gs.COMBO_MAX_MULTIPLIER, 1 + (self.combo_count // gs.COMBO_OBSTACLES_PER_LEVEL)
                 )
@@ -625,6 +990,9 @@ class SoloGameSession:
         self.check_items()
         self._apply_active_sword_slash()
 
+        if self._update_extra(dt):
+            return
+
         if self.mode == "classic" and self.score >= gs.CLASSIC_WIN_SCORE:
             self._finalize_run(won=True, timeout=False)
             return
@@ -632,26 +1000,46 @@ class SoloGameSession:
         if self.check_collision():
             self._finalize_run(won=False, timeout=False)
 
+    def _update_extra(self, dt: float) -> bool:
+        """Hook cho StoryGameSession (cập nhật Boss, tiến độ màn, điều kiện thắng)."""
+        return False
+
+    def _draw_extra_world(self) -> None:
+        """Hook vẽ thực thể bổ sung (Boss & đạn Boss)."""
+        return
+
+    def _draw_extra_hud(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
+        """Hook vẽ HUD bổ sung (Tim, Thanh Tiến Độ / Thanh Máu Boss)."""
+        return
+
     def draw(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
         shake = (
             (random.randint(-6, 6), random.randint(-5, 5)) if self.shake_timer > 0.0 else (0, 0)
         )
         self.ui.draw_environment(self.screen, bg_index=self._bg_index, shake_offset=shake, map_id=self.map_id)
 
+        for hz in self.hazards:
+            hz.draw(self.screen)
         for d in self.dust_particles:
             d.draw(self.screen)
         for it in self.items:
             it.draw(self.screen)
         for obs in self.obstacles:
             obs.draw(self.screen)
+        self._draw_extra_world()
         self.dino.draw(self.screen)
+        self.skill.draw_vfx(self.screen, self.dino)
+        for proj in self.hero_projectiles:
+            proj.draw(self.screen)
         for p in self.particles:
             p.draw(self.screen)
         for ft in self.floating_texts:
             ft.draw(self.screen)
+        self.wind_gust.draw(self.screen)
 
         if self.slowmo_timer > 0.0:
             self.ui.draw_slowmo_overlay(self.screen)
+        self.fever.draw_overlay(self.screen)
 
         if self.flash_timer > 0.0:
             self.screen.blit(get_overlay_surface(gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT, (255, 60, 40, 85)), (0, 0))
@@ -683,12 +1071,36 @@ class SoloGameSession:
             magnet_timer=self.magnet_timer,
             slowmo_timer=self.slowmo_timer,
             double_jump_timer=self.double_jump_timer,
+            origin_y=84 if self.mode == "story" else 18,
         )
+        if not self.is_ai_mode:
+            self.ui.draw_skill_and_fever_bars(
+                self.screen,
+                skill_energy=self.skill.energy,
+                skill_active_ratio=(
+                    self.skill.active_timer / max(0.01, self.skill.max_active_duration)
+                    if self.skill.is_active
+                    else 0.0
+                ),
+                skill_name=t(self.skill.meta.get("skill_name_key", "skill_primal_roar")),
+                skill_color=self.skill.skill_color,
+                fever_gauge=self.fever.gauge,
+                fever_active_ratio=(
+                    self.fever.active_timer / max(0.01, gs.FEVER_DURATION)
+                    if self.fever.is_active
+                    else 0.0
+                ),
+            )
+        self._draw_extra_hud(mouse_pos=mouse_pos)
         self.ui.draw_pause_button(self.screen, mouse_pos=mouse_pos)
         self.ui.draw_milestone_and_toasts(self.screen)
 
         if not self.paused and not self.game_over and not self.game_won and not self.show_tutorial:
-            self.touch.draw(self.screen, sword_charges=self.dino.sword_charges)
+            self.touch.draw(
+                self.screen,
+                sword_charges=self.dino.sword_charges,
+                skill_ready=self.skill.is_ready,
+            )
 
         if self.show_tutorial:
             self.ui.draw_tutorial_overlay(self.screen, mouse_pos=mouse_pos)
@@ -838,7 +1250,11 @@ class SoloGameSession:
                         play_sound("pause", volume=0.7)
                         continue
 
-                if self.touch.handle_event(event, sword_charges=self.dino.sword_charges):
+                if self.touch.handle_event(
+                    event,
+                    sword_charges=self.dino.sword_charges,
+                    skill_ready=self.skill.is_ready,
+                ):
                     continue
 
                 if event.type == pygame.KEYDOWN:
@@ -848,6 +1264,8 @@ class SoloGameSession:
                         self.dino.duck(True)
                     elif event.key == pygame.K_t:
                         self.try_sword_slash()
+                    elif event.key in (pygame.K_q, pygame.K_e, pygame.K_LSHIFT, pygame.K_RSHIFT):
+                        self.try_activate_skill()
                     elif event.key in (pygame.K_p, pygame.K_ESCAPE):
                         self.paused = True
                         self.touch.clear_all()
@@ -867,6 +1285,8 @@ class SoloGameSession:
                     self.dino.duck(self.touch.is_ducking)
                 if self.touch.sword_just_pressed:
                     self.try_sword_slash()
+                if self.touch.skill_just_pressed:
+                    self.try_activate_skill()
 
             keys = pygame.key.get_pressed()
             jump_held = bool(

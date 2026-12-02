@@ -38,6 +38,7 @@ def get_settings_rows(router: "MenuRouter") -> list[tuple[str, str]]:
     ]
     if not is_web():
         rows.append(("fullscreen", f"{t('set_fullscreen')}: {t('on') if router.dm.is_fullscreen else t('off')}"))
+    rows.append(("dev_unlock_all", f"{t('set_dev_unlock')}: {t('on') if s.dev_unlock_all else t('off')}"))
     rows.append(("back", t("back")))
     return rows
 
@@ -75,6 +76,9 @@ def adjust_setting(router: "MenuRouter", key: str, delta: int) -> None:
         s.save()
     elif key == "fullscreen":
         router.dm.toggle_fullscreen()
+    elif key == "dev_unlock_all":
+        s.dev_unlock_all = not s.dev_unlock_all
+        s.save()
     play_sound("menu_click", volume=0.65)
 
 

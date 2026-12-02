@@ -78,6 +78,14 @@ DOUBLE_JUMP_ITEM_WIDTH = 64
 DOUBLE_JUMP_ITEM_HEIGHT = 64
 CHEST_ITEM_WIDTH = 56
 CHEST_ITEM_HEIGHT = 56
+ENERGY_ORB_WIDTH = 52
+ENERGY_ORB_HEIGHT = 52
+HEART_ITEM_WIDTH = 52
+HEART_ITEM_HEIGHT = 52
+FEVER_STAR_WIDTH = 54
+FEVER_STAR_HEIGHT = 54
+COUNTER_ORB_WIDTH = 56
+COUNTER_ORB_HEIGHT = 56
 
 # Thời lượng & hệ số Buff (tính bằng GIÂY)
 SPEED_BUFF_DURATION = 5.0
@@ -94,15 +102,37 @@ DOUBLE_JUMP_BUFF_DURATION = 12.0
 DOUBLE_JUMP_VELOCITY = -15.4
 PLUS_COUNT_SWORD = 1
 
+# Hệ thống Kỹ Năng Chủ Động (Active Skills), Near-Miss & FEVER Mode
+SKILL_MAX_ENERGY = 100.0
+SKILL_PASSIVE_CHARGE_PER_SEC = 5.0
+SKILL_COIN_CHARGE = 3.0
+SKILL_DODGE_CHARGE = 4.5
+SKILL_NEAR_MISS_CHARGE = 14.0
+SKILL_ORB_CHARGE = 38.0
+
+NEAR_MISS_MARGIN_PX = 26
+FEVER_MAX = 100.0
+FEVER_DURATION = 5.0
+FEVER_SPEED_MULTIPLIER = 1.26
+FEVER_DODGE_GAIN = 6.0
+FEVER_NEAR_MISS_GAIN = 22.0
+FEVER_STAR_GAIN = 45.0
+FEVER_COIN_GAIN = 2.0
+
+STORY_BASE_MAX_HP = 3
+STORY_HIT_INVULN_SEC = 1.35
+
 POWERUP_WEIGHTS: dict[str, int] = {
-    "shield": 18,
-    "speed": 14,
-    "x2": 16,
-    "sword": 16,
-    "magnet": 14,
-    "double_jump": 10,
-    "slowmo": 7,
+    "shield": 15,
+    "speed": 11,
+    "x2": 13,
+    "sword": 13,
+    "magnet": 12,
+    "double_jump": 9,
+    "slowmo": 6,
     "chest": 5,
+    "energy_orb": 10,
+    "fever_star": 6,
 }
 
 ENDLESS_BIOME_CYCLE_STEP = 300

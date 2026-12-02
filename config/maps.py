@@ -29,8 +29,9 @@ class MapConfig:
     weather_color: tuple[int, int, int]
     ground_sprites: tuple[str, ...]
     aerial_frames: tuple[str, ...]
-    special_kind: str                     # "none" | "tumbleweed" | "wisp" | "crystal" | "laser_gate"
+    special_kind: str                     # "none" | "tumbleweed" | "wisp" | "crystal" | "laser_gate" | "void_rift"
     special_sprite: str | None = None
+    hazard_kinds: tuple[str, ...] = ()    # Cơ chế địa hình/bẫy tương tác độc quyền của từng Map
     speed_mult: float = 1.0
     gravity_mult: float = 1.0
     coyote_bonus_sec: float = 0.0
@@ -73,6 +74,7 @@ MAP_CATALOG: dict[str, MapConfig] = {
         aerial_frames=tuple(f"maps/valley/aerial/{i}.png" for i in range(1, 8)),
         special_kind="none",
         special_sprite=None,
+        hazard_kinds=("bounce_pad",),
         speed_mult=1.0,
         gravity_mult=1.0,
         coyote_bonus_sec=0.0,
@@ -105,6 +107,7 @@ MAP_CATALOG: dict[str, MapConfig] = {
         aerial_frames=tuple(f"maps/desert/aerial_{i}.png" for i in range(1, 7)),
         special_kind="tumbleweed",
         special_sprite="maps/desert/special.png",
+        hazard_kinds=("quicksand", "wind_gust"),
         speed_mult=1.04,
         gravity_mult=1.0,
         coyote_bonus_sec=0.0,
@@ -137,6 +140,7 @@ MAP_CATALOG: dict[str, MapConfig] = {
         aerial_frames=tuple(f"maps/volcano/aerial_{i}.png" for i in range(1, 7)),
         special_kind="wisp",
         special_sprite="maps/volcano/special.png",
+        hazard_kinds=("falling_meteor", "lava_platform"),
         speed_mult=1.06,
         gravity_mult=0.96,
         coyote_bonus_sec=0.0,
@@ -169,6 +173,7 @@ MAP_CATALOG: dict[str, MapConfig] = {
         aerial_frames=tuple(f"maps/glacier/aerial_{i}.png" for i in range(1, 7)),
         special_kind="crystal",
         special_sprite="maps/glacier/special.png",
+        hazard_kinds=("falling_icicle", "ice_boost"),
         speed_mult=1.03,
         gravity_mult=1.0,
         coyote_bonus_sec=0.04,
@@ -201,14 +206,48 @@ MAP_CATALOG: dict[str, MapConfig] = {
         aerial_frames=tuple(f"maps/cyber/aerial_{i}.png" for i in range(1, 7)),
         special_kind="laser_gate",
         special_sprite="maps/cyber/special.png",
+        hazard_kinds=("low_gravity_zone", "timed_laser", "cyber_rail"),
         speed_mult=1.03,
         gravity_mult=0.95,
         coyote_bonus_sec=0.02,
         fast_fall_mult=1.08,
     ),
+    "void_core": MapConfig(
+        id="void_core",
+        name_key="map_void_core",
+        desc_key="map_void_core_desc",
+        env_trait_key="map_void_core_trait",
+        accent_color=(255, 195, 75),
+        bg_far_path="maps/void_core/bg_far.png",
+        bg_mid_path="maps/void_core/bg_mid.png",
+        tile_path="maps/void_core/tile.png",
+        ground_line_color=(255, 195, 75),
+        fallback_ground_color=(24, 14, 42),
+        haze_color=(165, 95, 255),
+        haze_alpha_top=22,
+        haze_alpha_bottom=86,
+        obstacle_rim_color=(255, 210, 90),
+        aerial_rim_color=(220, 115, 255),
+        dust_color=(215, 130, 255),
+        weather_type="void_sparks",
+        weather_color=(255, 215, 110),
+        ground_sprites=(
+            "maps/void_core/ground_1.png",
+            "maps/void_core/ground_2.png",
+            "maps/void_core/ground_3.png",
+        ),
+        aerial_frames=tuple(f"maps/void_core/aerial_{i}.png" for i in range(1, 7)),
+        special_kind="void_rift",
+        special_sprite="maps/void_core/special.png",
+        hazard_kinds=("void_portal", "falling_meteor", "timed_laser"),
+        speed_mult=1.07,
+        gravity_mult=0.94,
+        coyote_bonus_sec=0.03,
+        fast_fall_mult=1.06,
+    ),
 }
 
-MAP_ORDER: tuple[str, ...] = ("valley", "desert", "volcano", "glacier", "cyber")
+MAP_ORDER: tuple[str, ...] = ("valley", "desert", "volcano", "glacier", "cyber", "void_core")
 VALID_MAP_SELECTIONS: tuple[str, ...] = (*MAP_ORDER, "cycle")
 
 
