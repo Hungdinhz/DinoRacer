@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pygame
 
 import config.settings as gs
+from config.campaign import TOTAL_CAMPAIGN_STARS
 from src.core.i18n import t
 from src.core.resources import get_item_sprite
 from src.core.storage import get_profile
@@ -88,7 +89,7 @@ def draw_stats_screen(router: "MenuRouter") -> None:
     profile = get_profile()
     d = profile.data
     rows = [
-        (t("stat_story_stars"), f"{profile.total_campaign_stars()} / 54"),
+        (t("stat_story_stars"), f"{profile.total_campaign_stars()} / {TOTAL_CAMPAIGN_STARS}"),
         (t("stat_bosses_slain"), f"{len(profile.defeated_bosses())} / 6"),
         (t("stat_classic_best"), str(profile.get_highscore("classic"))),
         (t("stat_endless_best"), str(profile.get_highscore("endless"))),

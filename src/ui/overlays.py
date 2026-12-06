@@ -57,6 +57,7 @@ class OverlayRenderer:
         }
         self.story_victory_buttons: dict[str, pygame.Rect] = {}
         self.story_defeat_buttons: dict[str, pygame.Rect] = {}
+        self.dialogue_skip_rect = pygame.Rect(0, 0, 0, 0)
         self.tutorial_btn_rect = pygame.Rect(cx - 130, cy + 145, 260, 54)
 
     def draw_countdown(self, screen: pygame.Surface, remaining: float) -> None:
@@ -349,31 +350,45 @@ class OverlayRenderer:
         line_text: str,
         accent_color: Tuple[int, int, int] = (255, 215, 70),
         step_label: str = "",
+        mouse_pos: Optional[Tuple[int, int]] = None,
     ) -> None:
-        """Hộp thoại cắt cảnh cốt truyện ở mép dưới màn hình."""
-        screen.blit(get_overlay_surface(self.width, self.height, (8, 10, 22, 110)), (0, 0))
-        box = pygame.Rect(110, self.height - 205, self.width - 220, 162)
-        pygame.draw.rect(screen, (20, 26, 48), box, border_radius=18)
-        pygame.draw.rect(screen, accent_color, box, 3, border_radius=18)
+        """Hộp thoại cắt cảnh cốt truyện gọn nhẹ ở mép dưới màn hình kèm nút BỎ QUA."""
+        screen.blit(get_overlay_surface(self.width, self.height, (8, 10, 22, 105)), (0, 0))
+        box = pygame.Rect(110, self.height - 202, self.width - 220, 122)
+        pygame.draw.rect(screen, (20, 26, 48), box, border_radius=16)
+        pygame.draw.rect(screen, accent_color, box, 3, border_radius=16)
 
         # Thẻ tên nhân vật nói
-        spk_surf = self.font.render(speaker, True, (18, 22, 36))
-        pill = pygame.Rect(box.x + 24, box.y - 22, max(160, spk_surf.get_width() + 36), 38)
-        pygame.draw.rect(screen, accent_color, pill, border_radius=10)
-        pygame.draw.rect(screen, (255, 255, 255), pill, 2, border_radius=10)
+        spk_surf = self.font_small.render(speaker, True, (18, 22, 36))
+        pill = pygame.Rect(box.x + 22, box.y - 20, max(150, spk_surf.get_width() + 34), 34)
+        pygame.draw.rect(screen, accent_color, pill, border_radius=9)
+        pygame.draw.rect(screen, (255, 255, 255), pill, 2, border_radius=9)
         screen.blit(spk_surf, spk_surf.get_rect(center=pill.center))
 
-        # Nội dung lời thoại (tự xuống dòng gọn gàng)
+        # Nút [BỎ QUA] góc trên phải hộp thoại
+        skip_txt = self.font_tiny.render(f"{t('btn_skip')} (ESC)", True, (235, 242, 255))
+        skip_w = max(128, skip_txt.get_width() + 26)
+        skip_rect = pygame.Rect(box.right - skip_w - 20, box.y - 18, skip_w, 30)
+        self.dialogue_skip_rect = skip_rect
+        hov_skip = mouse_pos is not None and skip_rect.collidepoint(mouse_pos)
+        pygame.draw.rect(screen, (66, 78, 118) if hov_skip else (34, 42, 72), skip_rect, border_radius=8)
+        pygame.draw.rect(screen, accent_color if hov_skip else (150, 168, 212), skip_rect, 1, border_radius=8)
+        screen.blit(skip_txt, skip_txt.get_rect(center=skip_rect.center))
+
+        # Nội dung lời thoại siêu gọn (tối đa 2 dòng)
         lines = self._wrap_text(self.font, line_text, box.width - 56)
-        ty = box.y + 32
-        for ln in lines[:3]:
+        ty = box.y + 30
+        for ln in lines[:2]:
             surf = self.font.render(ln, True, (242, 246, 255))
             screen.blit(surf, (box.x + 28, ty))
             ty += 32
 
-        hint_txt = f"{step_label}  |  {t('story_dialogue_next')}" if step_label else t("story_dialogue_next")
+        hint_txt = f"{step_label}  •  {t('story_dialogue_next')}" if step_label else t("story_dialogue_next")
         hint = self.font_tiny.render(hint_txt, True, (175, 210, 255))
-        screen.blit(hint, (box.right - hint.get_width() - 24, box.bottom - 30))
+        screen.blit(hint, (box.right - hint.get_width() - 24, box.bottom - 28))
+
+    def is_dialogue_skip_clicked(self, pos: Tuple[int, int]) -> bool:
+        return self.dialogue_skip_rect.width > 0 and self.dialogue_skip_rect.collidepoint(pos)
 
     def draw_story_victory(
         self,

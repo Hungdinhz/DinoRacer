@@ -19,7 +19,11 @@ from src.core.paths import is_web
 from src.core.resources import get_character_sheet, load_ui_image, play_sound
 from src.core.storage import get_settings
 from src.core.utils import clear_menu_background_cache, get_cached_font, get_menu_background
-from src.ui.screens.campaign_screen import draw_campaign_screen, handle_campaign_click
+from src.ui.screens.campaign_screen import (
+    draw_campaign_screen,
+    handle_campaign_click,
+    handle_campaign_key,
+)
 from src.ui.screens.main_menu import draw_main_screen, get_main_entries
 from src.ui.screens.mode_setup import (
     draw_pve_setup_screen,
@@ -83,6 +87,7 @@ class MenuRouter:
         self.ach_page = 0
         self.shop_page = 0
         self.campaign_chapter = 0
+        self.campaign_stage_idx = 0
         self.status_msg = ""
         self.status_timer = 0.0
         self._anim_time = 0.0
@@ -293,18 +298,9 @@ class MenuRouter:
                         continue
 
                     if self.state == self.STATE_CAMPAIGN:
-                        if event.key in (pygame.K_LEFT, pygame.K_a):
-                            self.campaign_chapter = (self.campaign_chapter - 1) % len(CHAPTERS)
-                            play_sound("menu_hover", volume=0.5)
-                        elif event.key in (pygame.K_RIGHT, pygame.K_d):
-                            self.campaign_chapter = (self.campaign_chapter + 1) % len(CHAPTERS)
-                            play_sound("menu_hover", volume=0.5)
-                        elif event.key == pygame.K_F9:
-                            s = get_settings()
-                            s.dev_unlock_all = not s.dev_unlock_all
-                            s.save()
-                            play_sound("menu_click", volume=0.7)
-                            self._show_toast(f"{t('set_dev_unlock')}: {t('on') if s.dev_unlock_all else t('off')}")
+                        key_res = handle_campaign_key(self, event.key)
+                        if key_res:
+                            return key_res
                     elif self.state == self.STATE_ACHIEVEMENTS:
                         if event.key in (pygame.K_LEFT, pygame.K_a):
                             self.ach_page = max(0, self.ach_page - 1)

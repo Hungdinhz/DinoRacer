@@ -1,11 +1,11 @@
 """
-Story Campaign & Boss Arena Session - Động cơ Chế Độ Cốt Truyện 18 Màn + 6 Trận Đấu Boss + Boss Rush!
+Story Campaign & Boss Arena Session - Động cơ Chế Độ Cốt Truyện 60 Màn (6×10) + 12 Kiểu Chơi + 6 Mini-Boss + 6 Boss + Boss Rush!
 Kế thừa SoloGameSession để tái sử dụng toàn bộ vật lý, 10 Active Skills, FEVER Mode và Biome Hazards,
 đồng thời bổ sung:
-- Hệ thống Máu 3-5 Tim (Story HP + Workshop Max HP)
-- Hộp thoại cắt cảnh Intro/Outro trước và sau trận
-- Đấu Boss 2 Phase với Lõi Phản Công (Counter Orb) & Chém Kiếm Phản Đòn (Sword Parry!)
-- Đánh giá 1-3 Sao vector, mở khóa tuần tự 1-1 -> 6-3 và mở khóa Cosmic Rex khi Phá Đảo!
+- Hệ thống Máu 3-5 Tim (Story HP + Workshop Max HP, hỗ trợ hp_override ở Cửa Tử)
+- Hộp thoại cắt cảnh Intro/Outro siêu ngắn kèm nút BỎ QUA (ESC)
+- Mini-Boss 1 Phase (X-5) & Boss 2 Phase (X-10) với Lõi Phản Công & Chém Kiếm Phản Đòn (Sword Parry!)
+- Đánh giá 1-3 Sao vector, mở khóa tuần tự 1-1 -> 6-10 và mở khóa Cosmic Rex khi Phá Đảo!
 - Tích hợp MonetizationService cho Hồi Sinh 1 lần (QC / 5 Gem) & Nhân đôi Xu sau trận.
 """
 from __future__ import annotations
@@ -17,7 +17,14 @@ from typing import Optional
 import pygame
 
 import config.settings as gs
-from config.campaign import StageConfig, get_next_stage_id, get_stage
+from config.campaign import (
+    ARCHETYPE_COLORS,
+    BOSS_STAGE_IDS,
+    FINAL_STAGE_ID,
+    StageConfig,
+    get_next_stage_id,
+    get_stage,
+)
 from config.skins import get_skin_meta
 from config.upgrades import get_upgrade_bonus_hearts
 from src.core.display import get_virtual_mouse_pos, map_event_pos, present_frame
@@ -109,18 +116,43 @@ class StoryGameSession(SoloGameSession):
     def reset(self) -> None:
         self._explicit_map_id = self.stage.map_id
         super().reset()
+        mods = self.stage.modifiers
         self.show_tutorial = False
         self._rng = random.Random(self.stage.seed)
         self._speed_scale_override = self.stage.speed_scale
         self.hazard_spawn_rate = self.stage.hazard_rate
         self.hazards_enabled = True
+        self._aerial_bias = mods.aerial_bias
+        self._gap_mult = mods.gap_mult
+        self._coin_rate_mult = mods.coin_rate_mult
+        self._powerup_bias = mods.powerup_bias
+        self.fever.gain_mult = mods.fever_gain_mult
+        if mods.coin_rate_mult > 1.0:
+            self.next_coin_distance = min(self.next_coin_distance, 420.0)
+        if mods.powerup_bias:
+            self.powerup_cooldown = min(self.powerup_cooldown, 2.6)
+            self.next_powerup_distance = min(self.next_powerup_distance, 1200.0)
 
         profile = get_profile()
-        self.max_hp: int = gs.STORY_BASE_MAX_HP + get_upgrade_bonus_hearts(profile.get_upgrade_level("max_hp"))
+        base_hp = gs.STORY_BASE_MAX_HP + get_upgrade_bonus_hearts(profile.get_upgrade_level("max_hp"))
+        self.max_hp: int = int(mods.hp_override) if (mods.hp_override is not None and not self.boss_rush_mode) else base_hp
         if self._carry_hp is not None and self.boss_rush_mode:
             self.hp: int = max(1, min(self.max_hp, int(self._carry_hp)))
         else:
             self.hp = self.max_hp
+        if mods.start_shield:
+            self.dino.has_shield = True
+            self.shield_timer = max(self.shield_timer, 12.0)
+        if mods.start_swords > 0:
+            self.dino.sword_charges = max(self.dino.sword_charges, mods.start_swords)
+        self.skill.energy = max(self.skill.energy, min(gs.SKILL_MAX_ENERGY, float(mods.start_skill_energy)))
+
+        # Đồng hồ đếm ngược cho màn Đua Giờ (time_rush)
+        self.stage_time_limit: float = float(mods.time_limit_sec)
+        self.stage_time_remaining: float = self.stage_time_limit
+        # Lớp phủ màn đêm có đèn pha chiếu sáng rộng phía trước (night_raid)
+        self._night_surface: Optional[pygame.Surface] = None
+
         self.hits_taken: int = 0
         self.revive_used: bool = False
         self.x2_coins_claimed: bool = False
@@ -131,7 +163,7 @@ class StoryGameSession(SoloGameSession):
         self._outro_done: bool = False
         self.finish_gate: Optional[FinishLineGate] = None
 
-        # Cắt cảnh thoại mở đầu (bỏ qua nếu đang chạy Boss Rush)
+        # Cắt cảnh thoại mở đầu ngắn gọn (chỉ ở X-1, X-5, X-10; bỏ qua khi Boss Rush)
         if not self.boss_rush_mode and self.stage.intro_dialogue:
             self.dialogue_queue: list[tuple[str, str]] = list(self.stage.intro_dialogue)
             self.dialogue_phase: str = "intro"
@@ -140,13 +172,20 @@ class StoryGameSession(SoloGameSession):
             self.dialogue_phase = "none"
         self.dialogue_idx: int = 0
 
-        # Khởi tạo Boss nếu đây là màn Boss (X-3)
+        # Khởi tạo Mini-Boss (X-5) hoặc Trùm Cuối Chương (X-10)
         self.boss: Optional[BossEntity] = None
         self.boss_projectiles: list[BossProjectile] = []
-        self._counter_orb_timer: float = 3.2
+        self._counter_orb_timer: float = 2.6 if mods.is_mini_boss else 3.2
         self._heart_drop_timer: float = 15.0
         if self.stage.boss_id:
-            self.boss = BossEntity(self.stage.boss_id, ground_y=gs.GROUND_Y)
+            self.boss = BossEntity(
+                self.stage.boss_id,
+                ground_y=gs.GROUND_Y,
+                hp_scale=mods.boss_hp_scale,
+                single_phase=mods.boss_single_phase,
+                size_scale=0.84 if mods.is_mini_boss else 1.0,
+                is_mini=mods.is_mini_boss,
+            )
             self.dino.sword_charges = max(self.dino.sword_charges, 2)
             play_music("music_boss", loop=True)
         else:
@@ -246,7 +285,9 @@ class StoryGameSession(SoloGameSession):
         self.revive_used = True
         self.game_over = False
         self._result_recorded = False
-        self.hp = min(self.max_hp, 2)
+        self.hp = max(1, min(self.max_hp, 2))
+        if self.stage_time_limit > 0.0 and self.stage_time_remaining <= 5.0:
+            self.stage_time_remaining += 18.0
         self.dino.invuln_timer = 2.4
         self.dino.has_shield = True
         self.shield_timer = max(self.shield_timer, 4.0)
@@ -274,6 +315,8 @@ class StoryGameSession(SoloGameSession):
             star2_ok = self.skill.uses_count >= st.star2_target
         elif st.star2_type == "boss_fast":
             star2_ok = self.elapsed_time <= float(st.star2_target)
+        elif st.star2_type == "time_left":
+            star2_ok = self.stage_time_remaining >= float(st.star2_target)
         if star2_ok:
             stars += 1
 
@@ -283,11 +326,15 @@ class StoryGameSession(SoloGameSession):
         return min(3, stars)
 
     def _compute_target_speed(self, proposed_speed: float) -> float:
-        """Giữ tốc độ mượt và ổn định trong trận Boss để người chơi dễ đọc chiêu thức."""
+        """Giữ tốc độ mượt và ổn định trong trận Boss / Turbo để người chơi dễ đọc chiêu thức."""
         if self.boss is not None:
             boss_cap = gs.OBSTACLE_SPEED_MIN * 1.12 * self.stage.speed_scale
             return min(proposed_speed, boss_cap)
-        stage_cap = gs.OBSTACLE_SPEED_MIN * 1.48 * self.stage.speed_scale
+        if self.stage.archetype == "turbo_run":
+            turbo_min = gs.OBSTACLE_SPEED_MIN * 1.18 * self.stage.speed_scale
+            turbo_cap = gs.OBSTACLE_SPEED_MIN * 1.56 * self.stage.speed_scale
+            return max(turbo_min, min(proposed_speed, turbo_cap))
+        stage_cap = gs.OBSTACLE_SPEED_MIN * 1.46 * self.stage.speed_scale
         return min(proposed_speed, stage_cap)
 
     def _spawn_obstacle(self) -> None:
@@ -300,35 +347,37 @@ class StoryGameSession(SoloGameSession):
             return
         super()._spawn_hazard()
 
+    def _get_objective_current(self) -> int:
+        ot = self.stage.objective_type
+        if ot == "score":
+            return int(self.score)
+        if ot == "distance":
+            return int(self.distance_meters)
+        if ot == "collect_coins":
+            return int(self.coins_earned)
+        if ot == "dodge_aerial":
+            return int(self.aerials_dodged)
+        if ot == "destroy_obstacles":
+            return int(self.obstacles_destroyed)
+        if ot == "dodge_obstacles":
+            return int(self.obstacles_dodged)
+        if ot == "fever_trigger":
+            return int(self.fever.triggers_count)
+        return 0
+
     def _get_progress_ratio(self) -> float:
         st = self.stage
-        if st.objective_type == "score":
-            return min(1.0, self.score / max(1, st.target_value))
-        if st.objective_type == "distance":
-            return min(1.0, self.distance_meters / max(1, st.target_value))
-        if st.objective_type == "collect_coins":
-            return min(1.0, self.coins_earned / max(1, st.target_value))
-        if st.objective_type == "fever_trigger":
-            return min(1.0, self.fever.triggers_count / max(1, st.target_value))
-        if st.objective_type == "boss" and self.boss is not None:
+        if st.objective_type in ("boss", "mini_boss") and self.boss is not None:
             return max(0.0, min(1.0, 1.0 - (self.boss.hp / max(1, self.boss.max_hp))))
-        return 0.0
+        return min(1.0, self._get_objective_current() / max(1, st.target_value))
 
     def _is_goal_reached(self) -> bool:
-        st = self.stage
-        if st.objective_type == "score":
-            return self.score >= st.target_value
-        if st.objective_type == "distance":
-            return self.distance_meters >= st.target_value
-        if st.objective_type == "collect_coins":
-            return self.coins_earned >= st.target_value
-        if st.objective_type == "fever_trigger":
-            return self.fever.triggers_count >= st.target_value
-        return False
+        if self.stage.objective_type in ("boss", "mini_boss"):
+            return self.boss is not None and self.boss.defeated
+        return self._get_objective_current() >= self.stage.target_value
 
     def _is_objective_complete(self) -> bool:
-        st = self.stage
-        if st.objective_type == "boss":
+        if self.stage.objective_type in ("boss", "mini_boss"):
             return self.boss is not None and self.boss.defeated
         return self.finish_gate is not None and self.finish_gate.crossed
 
@@ -375,6 +424,7 @@ class StoryGameSession(SoloGameSession):
             coins_earned=self.total_stage_coins,
             gems_earned=self.total_stage_gems,
             boss_id=self.stage.boss_id,
+            is_mini_boss=self.stage.modifiers.is_mini_boss,
             unlock_skin_id=self.stage.unlock_skin_id,
             obstacles_dodged=self.obstacles_dodged,
             skills_used=self.skill.uses_count,
@@ -390,7 +440,15 @@ class StoryGameSession(SoloGameSession):
 
     def _update_extra(self, dt: float) -> bool:
         """Cập nhật Boss, đạn Boss, Lõi Phản Công, Tim hồi máu và kiểm tra hoàn thành màn."""
-        # Trong màn Boss, sinh Lõi Phản Công (CounterOrb) định kỳ để người chơi bắn trả Boss!
+        # Đồng hồ đếm ngược cho màn Đua Giờ (time_rush)
+        if self.stage_time_limit > 0.0 and not self.game_over and not self.game_won:
+            self.stage_time_remaining = max(0.0, self.stage_time_remaining - dt)
+            if self.stage_time_remaining <= 0.0 and not (self.finish_gate and self.finish_gate.crossed):
+                self.game_over = True
+                self._finalize_run(won=False, timeout=True)
+                return True
+
+        # Trong màn Boss / Mini-Boss, sinh Lõi Phản Công (CounterOrb) định kỳ để bắn trả Boss!
         if self.boss is not None and not self.boss.defeated:
             if self.skill.boss_damage_pending > 0:
                 dmg = self.boss.take_damage(self.skill.boss_damage_pending)
@@ -437,22 +495,22 @@ class StoryGameSession(SoloGameSession):
                             return True
             self.boss_projectiles = [bp for bp in self.boss_projectiles if bp.alive]
 
-            # Sinh CounterOrb đều đặn 3.3s/lần trong đấu trường Boss
+            # Sinh CounterOrb đều đặn (nhanh hơn cho Mini-Boss X-5!)
             self._counter_orb_timer -= dt
             if self._counter_orb_timer <= 0.0:
-                self._counter_orb_timer = 3.3
+                self._counter_orb_timer = 2.5 if self.stage.modifiers.is_mini_boss else 3.2
                 y_off = self._rng.choice([12.0, 58.0, 96.0])
                 self.items.append(CounterOrbItem(float(gs.SCREEN_WIDTH + 60), self.game_speed, gs.GROUND_Y, y_offset=y_off))
 
-        # Sinh vật phẩm Hồi Tim nếu người chơi đang mất máu
-        if self.hp < self.max_hp:
+        # Sinh vật phẩm Hồi Tim nếu người chơi đang mất máu (trừ màn Cửa Tử hp_override == 1)
+        if self.hp < self.max_hp and self.max_hp > 1:
             self._heart_drop_timer -= dt
             if self._heart_drop_timer <= 0.0:
                 self._heart_drop_timer = 16.0
                 self.items.append(HeartItem(float(gs.SCREEN_WIDTH + 90), self.game_speed, gs.GROUND_Y))
 
-        # Khi đạt đủ điểm mục tiêu ở màn thường -> thả Cổng Về Đích (FinishLineGate) & dừng sinh vật cản!
-        if self.stage.objective_type != "boss":
+        # Khi đạt đủ mục tiêu ở mọi màn không phải Boss -> thả Cổng Về Đích (FinishLineGate) & dừng sinh vật cản!
+        if self.stage.objective_type not in ("boss", "mini_boss"):
             if self.finish_gate is None and self._is_goal_reached():
                 self.finish_gate = FinishLineGate(float(gs.SCREEN_WIDTH + 120), ground_y=gs.GROUND_Y)
                 self.obstacles = [o for o in self.obstacles if o.x < gs.SCREEN_WIDTH - 40]
@@ -502,6 +560,46 @@ class StoryGameSession(SoloGameSession):
             if prev_phase == "outro":
                 self._finalize_run(won=True, timeout=False)
 
+    def skip_dialogue(self) -> None:
+        """Bỏ qua toàn bộ hộp thoại hiện tại ngay lập tức."""
+        if self.dialogue_phase == "none":
+            return
+        play_sound("menu_click", volume=0.6)
+        prev_phase = self.dialogue_phase
+        self.dialogue_phase = "none"
+        self.dialogue_queue = []
+        self.dialogue_idx = 0
+        if prev_phase == "outro":
+            self._finalize_run(won=True, timeout=False)
+
+    def _draw_night_spotlight(self) -> None:
+        """Hiệu ứng Đêm Tối (night_raid) với chùm đèn pha rộng phía trước Dino — kịch tính nhưng vẫn 100% dễ nhìn!"""
+        if self._night_surface is None:
+            self._night_surface = pygame.Surface((gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT), pygame.SRCALPHA)
+        surf = self._night_surface
+        surf.fill((6, 8, 22, 168))
+
+        ox = int(self.dino.x + self.dino.width * 0.65)
+        oy = int(self.dino.y + self.dino.height * 0.45)
+        # Vùng sáng ngoài mở rộng mượt về bên phải (không bị cắt cạnh thẳng giữa màn hình)
+        outer_cone = [
+            (ox - 54, oy - 68),
+            (gs.SCREEN_WIDTH + 20, gs.GROUND_Y - 340),
+            (gs.SCREEN_WIDTH + 20, gs.GROUND_Y + 32),
+            (ox - 54, gs.GROUND_Y + 32),
+        ]
+        pygame.draw.polygon(surf, (6, 8, 22, 68), outer_cone)
+        # Lõi chùm đèn pha trong suốt hoàn toàn phủ kín hành lang nhảy/cúi phía trước
+        inner_cone = [
+            (ox - 16, oy - 42),
+            (gs.SCREEN_WIDTH + 20, gs.GROUND_Y - 250),
+            (gs.SCREEN_WIDTH + 20, gs.GROUND_Y + 14),
+            (ox - 16, gs.GROUND_Y + 14),
+        ]
+        pygame.draw.polygon(surf, (0, 0, 0, 0), inner_cone)
+        pygame.draw.circle(surf, (0, 0, 0, 0), (int(self.dino.x + self.dino.width * 0.5), oy), 82)
+        self.screen.blit(surf, (0, 0))
+
     def _draw_extra_world(self) -> None:
         if self.finish_gate is not None:
             self.finish_gate.draw(self.screen)
@@ -510,25 +608,49 @@ class StoryGameSession(SoloGameSession):
         for bp in self.boss_projectiles:
             bp.draw(self.screen)
 
-    def _draw_extra_hud(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
-        if self.stage.objective_type == "score":
-            if self.finish_gate is not None:
-                stage_lbl = f"{t('story_stage_short')} {self.stage.id}: {t('story_finish_gate')}!"
-            else:
-                stage_lbl = f"{t('story_stage_short')} {self.stage.id}: {self.score} / {self.stage.target_value} {t('score')}"
+    def _format_short_hud_label(self) -> str:
+        st = self.stage
+        if self.finish_gate is not None:
+            base = f"{st.id} • {t('story_finish_gate')}!"
         else:
-            stage_lbl = f"{t('story_stage_short')} {self.stage.id}: {t(self.stage.name_key)}"
-        boss_name = t(self.boss.spec.name_key) if self.boss is not None else None
+            cur = min(st.target_value, self._get_objective_current())
+            unit_key = {
+                "score": "unit_pts",
+                "collect_coins": "coins_label",
+                "dodge_aerial": "unit_air",
+                "destroy_obstacles": "unit_kill",
+                "dodge_obstacles": "unit_dodge",
+                "fever_trigger": "unit_fever",
+            }.get(st.objective_type, "unit_pts")
+            base = f"{st.id} • {cur}/{st.target_value} {t(unit_key)}"
+        if self.stage_time_limit > 0.0:
+            sec = max(0, int(self.stage_time_remaining + 0.99))
+            return f"{base}  |  {sec}s"
+        return base
+
+    def _draw_world_lighting(self) -> None:
+        if self.stage.modifiers.night_mode:
+            self._draw_night_spotlight()
+
+    def _draw_extra_hud(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
+        boss_name = None
+        if self.boss is not None:
+            prefix = "MINI-BOSS " if self.boss.is_mini else ""
+            boss_name = f"{prefix}{t(self.boss.spec.name_key)}"
+        accent = ARCHETYPE_COLORS.get(self.stage.archetype, (85, 225, 145))
+        if self.stage_time_limit > 0.0 and self.stage_time_remaining <= 10.0:
+            accent = (255, 78, 90)
         self.ui.draw_story_hud(
             self.screen,
             hp=self.hp,
             max_hp=self.max_hp,
-            stage_label=stage_lbl,
+            stage_label=self._format_short_hud_label(),
             progress_ratio=self._get_progress_ratio(),
             boss_name=boss_name,
             boss_hp=self.boss.hp if self.boss is not None else 0,
             boss_max_hp=self.boss.max_hp if self.boss is not None else 1,
             boss_enraged=self.boss.enraged if self.boss is not None else False,
+            bar_color=accent,
         )
 
     def draw(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
@@ -548,6 +670,7 @@ class StoryGameSession(SoloGameSession):
                 line_text=t(dlg_key),
                 accent_color=self.map_cfg.accent_color,
                 step_label=step_lbl,
+                mouse_pos=mouse_pos,
             )
         elif self.game_won and not self.boss_rush_mode:
             monet = get_monetization()
@@ -561,7 +684,7 @@ class StoryGameSession(SoloGameSession):
                 can_double_coins=not self.x2_coins_claimed,
                 has_remove_ads=monet.has_removed_ads(),
                 unlocked_skin_name=self.unlocked_skin_name,
-                is_true_ending=(self.stage.id == "6-3"),
+                is_true_ending=(self.stage.id == FINAL_STAGE_ID),
                 mouse_pos=mouse_pos,
             )
         elif self.game_over:
@@ -593,12 +716,23 @@ class StoryGameSession(SoloGameSession):
                     return "quit_app"
 
                 if self.dialogue_phase != "none":
-                    if event.type == pygame.KEYDOWN and event.key in (pygame.K_SPACE, pygame.K_RETURN, pygame.K_ESCAPE):
-                        self.advance_dialogue()
+                    if event.type == pygame.KEYDOWN:
+                        if event.key == pygame.K_ESCAPE:
+                            self.skip_dialogue()
+                        elif event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                            self.advance_dialogue()
                     elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                        self.advance_dialogue()
+                        pos = map_event_pos(event.pos)
+                        if self.ui.is_dialogue_skip_clicked(pos):
+                            self.skip_dialogue()
+                        else:
+                            self.advance_dialogue()
                     elif event.type == pygame.FINGERDOWN:
-                        self.advance_dialogue()
+                        pos = self.dm.finger_to_virtual(event.x, event.y)
+                        if self.ui.is_dialogue_skip_clicked(pos):
+                            self.skip_dialogue()
+                        else:
+                            self.advance_dialogue()
                     continue
 
                 if self.paused:
@@ -777,7 +911,7 @@ async def run_story_stage(screen: pygame.Surface, stage_id: str) -> str:
 
 async def run_boss_rush(screen: pygame.Surface) -> str:
     """Chế độ Boss Rush sau khi phá đảo: đánh liên tiếp 6 Boss từ Storm Roc đến Chrono Rex!"""
-    boss_stages = ("1-3", "2-3", "3-3", "4-3", "5-3", "6-3")
+    boss_stages = BOSS_STAGE_IDS
     profile = get_profile()
     cur_hp = gs.STORY_BASE_MAX_HP + get_upgrade_bonus_hearts(profile.get_upgrade_level("max_hp"))
     cleared = 0

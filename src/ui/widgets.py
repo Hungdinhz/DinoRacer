@@ -152,26 +152,26 @@ def draw_top_bar(
     profile = get_profile()
     coin_x = 22 if is_main_state else 178
     bar_y, bar_h = 10, 36
-    coin_bg = get_overlay_surface(150, bar_h, (16, 20, 38, 195))
-    screen.blit(coin_bg, (coin_x, bar_y))
-    pygame.draw.rect(screen, (255, 215, 70), (coin_x, bar_y, 150, bar_h), 2, border_radius=9)
+    coin_txt = font_small.render(f"{profile.coins}", True, (255, 225, 100))
+    coin_w = max(112, coin_txt.get_width() + 48)
+    pygame.draw.rect(screen, (18, 22, 42), (coin_x, bar_y, coin_w, bar_h), border_radius=9)
+    pygame.draw.rect(screen, (255, 215, 70), (coin_x, bar_y, coin_w, bar_h), 2, border_radius=9)
     coin_icon = get_item_sprite("coin")
     if coin_icon is not None:
         icon_sm = pygame.transform.smoothscale(coin_icon, (20, 20))
-        screen.blit(icon_sm, (coin_x + 9, bar_y + 8))
-    ct = font_small.render(f"{t('coins_label')}: {profile.coins}", True, (255, 225, 100))
-    screen.blit(ct, (coin_x + 35, bar_y + 7))
+        screen.blit(icon_sm, (coin_x + 10, bar_y + 8))
+    screen.blit(coin_txt, (coin_x + 36, bar_y + (bar_h - coin_txt.get_height()) // 2))
 
-    # Huy hiệu Kim Cương (Gems) ngay cạnh Xu
-    gem_x = coin_x + 158
-    gem_bg = get_overlay_surface(136, bar_h, (16, 22, 42, 195))
-    screen.blit(gem_bg, (gem_x, bar_y))
-    pygame.draw.rect(screen, (95, 225, 255), (gem_x, bar_y, 136, bar_h), 2, border_radius=9)
+    # Huy hiệu Kim Cương (Gems) ngay cạnh Xu — chỉ icon + số siêu gọn!
+    gem_x = coin_x + coin_w + 10
+    gem_txt = font_small.render(f"{profile.gems}", True, (130, 238, 255))
+    gem_w = max(98, gem_txt.get_width() + 46)
+    pygame.draw.rect(screen, (18, 24, 46), (gem_x, bar_y, gem_w, bar_h), border_radius=9)
+    pygame.draw.rect(screen, (95, 225, 255), (gem_x, bar_y, gem_w, bar_h), 2, border_radius=9)
     gx, gy = gem_x + 18, bar_y + bar_h // 2
     pygame.draw.polygon(screen, (85, 225, 255), [(gx, gy - 8), (gx + 8, gy), (gx, gy + 8), (gx - 8, gy)])
     pygame.draw.polygon(screen, (225, 250, 255), [(gx, gy - 8), (gx + 8, gy), (gx, gy + 8), (gx - 8, gy)], 2)
-    gt = font_small.render(f"{t('gems_label')}: {profile.gems}", True, (130, 238, 255))
-    screen.blit(gt, (gem_x + 33, bar_y + 7))
+    screen.blit(gem_txt, (gem_x + 34, bar_y + (bar_h - gem_txt.get_height()) // 2))
 
     if not is_main_state:
         hov = back_btn.collidepoint(mouse_pos)

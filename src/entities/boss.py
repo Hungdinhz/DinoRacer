@@ -19,13 +19,25 @@ from src.entities.projectiles import BossProjectile
 class BossEntity:
     """Thực thể Boss chiến đấu song song bên phải màn hình."""
 
-    def __init__(self, boss_id: str, ground_y: int = gs.GROUND_Y) -> None:
+    def __init__(
+        self,
+        boss_id: str,
+        ground_y: int = gs.GROUND_Y,
+        hp_scale: float = 1.0,
+        single_phase: bool = False,
+        size_scale: float = 1.0,
+        is_mini: bool = False,
+    ) -> None:
         self.spec: BossSpec = get_boss_spec(boss_id)
         self.boss_id: str = self.spec.id
         self.ground_y: int = ground_y
-        self.width, self.height = self.spec.size
+        self.is_mini: bool = bool(is_mini)
+        self.single_phase: bool = bool(single_phase)
+        bw, bh = self.spec.size
+        self.width = max(72, int(round(bw * size_scale)))
+        self.height = max(72, int(round(bh * size_scale)))
 
-        self.max_hp: int = self.spec.max_hp
+        self.max_hp: int = max(60, int(round(self.spec.max_hp * hp_scale)))
         self.hp: int = self.max_hp
         self.target_x: float = float(gs.SCREEN_WIDTH - self.width - 52)
         self.x: float = float(gs.SCREEN_WIDTH + 90)
@@ -37,7 +49,7 @@ class BossEntity:
         self.entering: bool = True
         self.hit_flash: float = 0.0
         self.swoop_timer: float = 0.0
-        self._attack_timer: float = 1.6
+        self._attack_timer: float = 1.25 if self.is_mini else 1.6
         self._pattern_idx: int = 0
         self._anim_timer: float = 0.0
         self._anim_frame: int = 0
@@ -59,7 +71,7 @@ class BossEntity:
         self.hit_flash = 0.16
         play_sound("boss_hit", volume=0.75)
 
-        if not self.enraged and self.hp > 0 and self.hp <= self.max_hp * 0.5:
+        if not self.single_phase and not self.enraged and self.hp > 0 and self.hp <= self.max_hp * 0.5:
             self.enraged = True
             play_sound("boss_warning", volume=0.85)
 

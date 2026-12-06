@@ -58,9 +58,11 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "total_near_misses": 0,
     "total_fevers": 0,
     "campaign": {
+        "version": 0,
         "unlocked_stages": ["1-1"],
         "stars": {},
         "bosses_defeated": [],
+        "mini_bosses_defeated": 0,
         "story_cleared": False,
     },
     "upgrades": {
@@ -310,6 +312,43 @@ class PlayerProfileStore:
 
     def load(self) -> None:
         self._data = _safe_read_json(self.path, DEFAULT_PROFILE, signed=True)
+        self._migrate_campaign_if_needed()
+
+    def _migrate_campaign_if_needed(self) -> None:
+        """
+        Nâng cấp an toàn save cũ (bản 18 màn v1) sang cấu trúc 60 màn (v2):
+        Giữ nguyên 100% Xu, Gem, Skin, Nâng cấp & Thành tựu; đặt lại lộ trình Cốt Truyện về 1-1.
+        """
+        from config.campaign import CAMPAIGN_SCHEMA_VERSION
+
+        camp = self._data.get("campaign")
+        if not isinstance(camp, dict):
+            self._data["campaign"] = {
+                "version": CAMPAIGN_SCHEMA_VERSION,
+                "unlocked_stages": ["1-1"],
+                "stars": {},
+                "bosses_defeated": [],
+                "mini_bosses_defeated": 0,
+                "story_cleared": False,
+            }
+            return
+        ver = int(camp.get("version", 1))
+        has_legacy_data = ver < CAMPAIGN_SCHEMA_VERSION and (
+            bool(camp.get("stars")) or len(camp.get("unlocked_stages", [])) > 1 or bool(camp.get("story_cleared"))
+        )
+        if has_legacy_data:
+            self._data["campaign"] = {
+                "version": CAMPAIGN_SCHEMA_VERSION,
+                "unlocked_stages": ["1-1"],
+                "stars": {},
+                "bosses_defeated": [],
+                "mini_bosses_defeated": 0,
+                "story_cleared": False,
+            }
+            self.save()
+        elif ver < CAMPAIGN_SCHEMA_VERSION:
+            camp["version"] = CAMPAIGN_SCHEMA_VERSION
+            camp.setdefault("mini_bosses_defeated", 0)
 
     def save(self) -> None:
         try:
@@ -467,6 +506,7 @@ class PlayerProfileStore:
         coins_earned: int,
         gems_earned: int,
         boss_id: str | None = None,
+        is_mini_boss: bool = False,
         unlock_skin_id: str | None = None,
         obstacles_dodged: int = 0,
         skills_used: int = 0,
@@ -475,15 +515,23 @@ class PlayerProfileStore:
         map_id: str | None = None,
     ) -> tuple[bool, list[dict[str, Any]], bool]:
         """
-        Lưu kết quả qua màn Cốt Truyện, mở khóa màn kế tiếp, cộng Xu/Kim Cương, mở skin Cosmic Rex (6-3).
+        Lưu kết quả qua màn Cốt Truyện (60 màn), mở khóa màn kế tiếp, cộng Xu/Kim Cương, mở Cosmic Rex (6-10).
         Trả về: (is_first_clear, newly_unlocked_achievements, skin_just_unlocked).
         """
-        from config.campaign import get_next_stage_id
+        from config.campaign import CAMPAIGN_SCHEMA_VERSION, FINAL_STAGE_ID, get_next_stage_id
 
         camp = self._data.setdefault(
             "campaign",
-            {"unlocked_stages": ["1-1"], "stars": {}, "bosses_defeated": [], "story_cleared": False},
+            {
+                "version": CAMPAIGN_SCHEMA_VERSION,
+                "unlocked_stages": ["1-1"],
+                "stars": {},
+                "bosses_defeated": [],
+                "mini_bosses_defeated": 0,
+                "story_cleared": False,
+            },
         )
+        camp["version"] = CAMPAIGN_SCHEMA_VERSION
         stars_map = camp.setdefault("stars", {})
         prev_stars = int(stars_map.get(stage_id, 0))
         is_first_clear = prev_stars == 0
@@ -497,11 +545,14 @@ class PlayerProfileStore:
             unlocked.append(nxt)
 
         if boss_id:
-            bosses = camp.setdefault("bosses_defeated", [])
-            if boss_id not in bosses:
-                bosses.append(boss_id)
+            if is_mini_boss:
+                camp["mini_bosses_defeated"] = int(camp.get("mini_bosses_defeated", 0)) + 1
+            else:
+                bosses = camp.setdefault("bosses_defeated", [])
+                if boss_id not in bosses:
+                    bosses.append(boss_id)
 
-        if stage_id == "6-3":
+        if stage_id == FINAL_STAGE_ID:
             camp["story_cleared"] = True
 
         skin_just_unlocked = False
@@ -584,6 +635,7 @@ class PlayerProfileStore:
             campaign_stages=len(camp.get("stars", {})),
             campaign_stars=self.total_campaign_stars(),
             bosses_defeated=len(camp.get("bosses_defeated", [])),
+            mini_bosses_defeated=int(camp.get("mini_bosses_defeated", 0)),
             story_cleared=1 if camp.get("story_cleared", False) else 0,
             skills_used=int(self._data.get("total_skills_used", 0)),
             near_misses=int(self._data.get("total_near_misses", 0)),

@@ -271,11 +271,12 @@ class SkillController:
 class FeverController:
     """Quản lý thanh FEVER (0..100%) & phát hiện Né Sát Nút (Near-Miss)."""
 
-    def __init__(self) -> None:
+    def __init__(self, gain_mult: float = 1.0) -> None:
         self.gauge: float = 0.0
         self.active_timer: float = 0.0
         self.triggers_count: int = 0
         self.near_miss_count: int = 0
+        self.gain_mult: float = max(0.5, float(gain_mult))
         self._near_missed_ids: set[int] = set()
         self._rainbow_phase: float = 0.0
 
@@ -294,7 +295,7 @@ class FeverController:
         """Cộng điểm thanh FEVER; trả về True đúng frame vừa bùng nổ FEVER TIME!"""
         if self.is_active:
             return False
-        self.gauge = min(gs.FEVER_MAX, self.gauge + float(amount))
+        self.gauge = min(gs.FEVER_MAX, self.gauge + float(amount) * self.gain_mult)
         if self.gauge >= gs.FEVER_MAX:
             self.gauge = 0.0
             self.active_timer = gs.FEVER_DURATION

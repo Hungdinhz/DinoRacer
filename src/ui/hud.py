@@ -281,14 +281,15 @@ class HUDRenderer:
         boss_hp: int = 0,
         boss_max_hp: int = 1,
         boss_enraged: bool = False,
+        bar_color: Tuple[int, int, int] = (80, 225, 145),
     ) -> None:
         """HUD riêng cho Chế Độ Cốt Truyện: khay Tim HP rõ nét, thanh tiến độ điểm / thanh máu Boss có nền tương phản cao."""
         # Khay Tim HP ngay dưới bảng điểm (trái)
         hx = 18
         hy = 160
         hp_w = max(108, max_hp * 28 + 18)
-        screen.blit(get_overlay_surface(hp_w, 34, (14, 18, 34, 210)), (hx, hy))
-        pygame.draw.rect(screen, (235, 82, 108), (hx, hy, hp_w, 34), 1, border_radius=8)
+        pygame.draw.rect(screen, (16, 20, 38), (hx, hy, hp_w, 34), border_radius=8)
+        pygame.draw.rect(screen, (235, 82, 108), (hx, hy, hp_w, 34), 2, border_radius=8)
         heart_icon = _get_small_icon("heart", (22, 22))
         for i in range(max_hp):
             px = hx + 10 + i * 28
@@ -302,13 +303,13 @@ class HUDRenderer:
                 pygame.draw.rect(screen, (48, 42, 66), (px + 3, py + 3, 16, 16), border_radius=4)
                 pygame.draw.rect(screen, (108, 96, 134), (px + 3, py + 3, 16, 16), 1, border_radius=4)
 
-        # Thanh Boss HP hoặc Thanh Tiến Độ Điểm Màn Chơi ở giữa trên cùng (có khay nền tối đọc rõ 100%)
+        # Thanh Boss HP hoặc Thanh Tiến Độ Mục Tiêu Màn Chơi ở giữa trên cùng (khay nền tối bo góc sắc nét)
         cx = self.width // 2
         if boss_name is not None:
-            bw, bh = 460, 22
+            bw, bh = 468, 22
             bx, by = cx - bw // 2, 46
             panel = pygame.Rect(bx - 16, 12, bw + 32, 64)
-            screen.blit(get_overlay_surface(panel.width, panel.height, (14, 16, 32, 215)), panel.topleft)
+            pygame.draw.rect(screen, (16, 18, 36), panel, border_radius=10)
             pygame.draw.rect(screen, (255, 82, 96) if boss_enraged else (255, 198, 72), panel, 2, border_radius=10)
             ratio = max(0.0, min(1.0, boss_hp / max(1, boss_max_hp)))
             pygame.draw.rect(screen, (28, 22, 44), (bx, by, bw, bh), border_radius=7)
@@ -318,18 +319,21 @@ class HUDRenderer:
                 pygame.draw.rect(screen, col, (bx, by, fill, bh), border_radius=7)
             pygame.draw.rect(screen, (255, 220, 100), (bx, by, bw, bh), 2, border_radius=7)
             tag = f"{boss_name}  ({boss_hp}/{boss_max_hp})" + (f"  [{t('boss_enraged')}]" if boss_enraged else "")
-            nt = self.font_small.render(tag, True, (255, 225, 115) if not boss_enraged else (255, 120, 120))
+            nt_col = (255, 225, 115) if not boss_enraged else (255, 120, 120)
+            nt = self.font_small.render(tag, True, nt_col)
+            if nt.get_width() > panel.width - 20:
+                nt = self.font_tiny.render(tag, True, nt_col)
             screen.blit(nt, nt.get_rect(center=(cx, 28)))
         else:
             bw, bh = 380, 16
             bx, by = cx - bw // 2, 44
             panel = pygame.Rect(bx - 16, 12, bw + 32, 56)
-            screen.blit(get_overlay_surface(panel.width, panel.height, (14, 18, 34, 210)), panel.topleft)
-            pygame.draw.rect(screen, (95, 218, 155), panel, 1, border_radius=10)
+            pygame.draw.rect(screen, (16, 20, 38), panel, border_radius=10)
+            pygame.draw.rect(screen, bar_color, panel, 2, border_radius=10)
             ratio = max(0.0, min(1.0, progress_ratio))
             pygame.draw.rect(screen, (24, 32, 56), (bx, by, bw, bh), border_radius=7)
             fill = max(4, int(bw * ratio))
-            pygame.draw.rect(screen, (80, 225, 145), (bx, by, fill, bh), border_radius=7)
+            pygame.draw.rect(screen, bar_color, (bx, by, fill, bh), border_radius=7)
             pygame.draw.rect(screen, (220, 235, 255), (bx, by, bw, bh), 1, border_radius=7)
             lt = self.font_tiny.render(f"{stage_label}  ({int(ratio * 100)}%)", True, (245, 248, 255))
             screen.blit(lt, lt.get_rect(center=(cx, 27)))

@@ -136,11 +136,17 @@ class SoloGameSession:
         self.next_hazard_distance: float = 1050.0
         self._rng = random.Random()
         self._speed_scale_override: float = 1.0
+        self._aerial_bias: float = 0.30
+        self._gap_mult: float = 1.0
+        self._coin_rate_mult: float = 1.0
+        self._powerup_bias: tuple[str, ...] = ()
 
         self.score: int = gs.INITIAL_SCORE
         self.highscore: int = profile.get_highscore(self.mode)
         self.is_new_record: bool = False
         self.obstacles_dodged: int = 0
+        self.aerials_dodged: int = 0
+        self.obstacles_destroyed: int = 0
         self.coins_earned: int = 0
         self.chests_opened: int = 0
         self.double_jumps_used: int = 0
@@ -219,6 +225,7 @@ class SoloGameSession:
             ground_y=gs.GROUND_Y,
             silent=self.is_ai_mode,
             map_id=self.map_id,
+            aerial_bias=self._aerial_bias,
         )
 
         if obstacle_conflicts_with_items(obs.x, obs.y, obs.width, obs.height, self.items):
@@ -235,7 +242,8 @@ class SoloGameSession:
         if getattr(obs, "speed_mult", 1.0) > 1.0:
             min_gap += 45.0
             max_gap += 45.0
-        self.next_spawn_distance = random.uniform(min_gap, max_gap)
+        gap_m = max(0.85, float(self._gap_mult))
+        self.next_spawn_distance = random.uniform(min_gap * gap_m, max_gap * gap_m)
 
     def _spawn_hazard(self) -> None:
         """Sinh cơ chế địa hình/bẫy tương tác đặc trưng theo từng bản đồ."""
@@ -293,11 +301,17 @@ class SoloGameSession:
             if all_clear and candidates:
                 self.items.extend(candidates)
                 self.last_coin_x = spawn_x + count * gs.COIN_CHAIN_SPACING
-                self.next_coin_distance = random.uniform(gs.COIN_SPAWN_MIN_DIST, gs.COIN_SPAWN_MAX_DIST)
+                c_mult = max(0.5, float(self._coin_rate_mult))
+                self.next_coin_distance = random.uniform(
+                    gs.COIN_SPAWN_MIN_DIST / c_mult, gs.COIN_SPAWN_MAX_DIST / c_mult
+                )
 
         if self.powerup_cooldown <= 0.0 and self.last_powerup_x <= gs.SCREEN_WIDTH - self.next_powerup_distance:
             spawn_x = float(gs.SCREEN_WIDTH + 90)
-            kind = choose_weighted_powerup()
+            if self._powerup_bias and random.random() < 0.68:
+                kind = random.choice(self._powerup_bias)
+            else:
+                kind = choose_weighted_powerup()
             candidate = create_powerup_by_kind(kind, spawn_x, self.game_speed, ground_y=gs.GROUND_Y)
             obs_conflict = item_rect_conflicts_with_obstacles(
                 candidate.get_rect(), self.obstacles, pad_x=75, pad_y=36
@@ -308,10 +322,11 @@ class SoloGameSession:
             if not obs_conflict and not item_conflict:
                 self.items.append(candidate)
                 self.last_powerup_x = spawn_x
+                p_scale = 0.66 if self._powerup_bias else 1.0
                 self.next_powerup_distance = random.uniform(
-                    gs.POWERUP_SPAWN_MIN_DIST, gs.POWERUP_SPAWN_MAX_DIST
+                    gs.POWERUP_SPAWN_MIN_DIST * p_scale, gs.POWERUP_SPAWN_MAX_DIST * p_scale
                 )
-                self.powerup_cooldown = gs.POWERUP_MIN_COOLDOWN_SEC
+                self.powerup_cooldown = gs.POWERUP_MIN_COOLDOWN_SEC * (0.62 if self._powerup_bias else 1.0)
 
     def _apply_active_sword_slash(self) -> bool:
         """Quét phá hủy mọi chướng ngại vật chạm vệt kiếm trong suốt thời gian hoạt ảnh chém."""
@@ -333,6 +348,7 @@ class SoloGameSession:
                 )
                 self.obstacles.remove(obs)
                 self.obstacles_dodged += 1
+                self.obstacles_destroyed += 1
                 self._add_score(2)
             self.shake_timer = 0.16
             return True
@@ -506,6 +522,7 @@ class SoloGameSession:
         oy = obs.y + obs.height * 0.5
         self.obstacles.remove(obs)
         self.obstacles_dodged += 1
+        self.obstacles_destroyed += 1
         self._add_score(4)
         if bonus_coins > 0:
             self.coins_earned += bonus_coins
@@ -976,6 +993,8 @@ class SoloGameSession:
             if not obs.passed and (obs.x + obs.width) < self.dino.x:
                 obs.passed = True
                 self.obstacles_dodged += 1
+                if getattr(obs, "role", "ground") == "aerial" or isinstance(obs, Bird):
+                    self.aerials_dodged += 1
                 self.combo_count += 1
                 self.skill.add_energy(gs.SKILL_DODGE_CHARGE)
                 if self.fever.add_gauge(gs.FEVER_DODGE_GAIN):
@@ -1023,6 +1042,10 @@ class SoloGameSession:
         """Hook vẽ thực thể bổ sung (Boss & đạn Boss)."""
         return
 
+    def _draw_world_lighting(self) -> None:
+        """Hook vẽ hiệu ứng ánh sáng/đèn pha ngay TRƯỚC khi vẽ HUD để HUD luôn sắc nét."""
+        return
+
     def _draw_extra_hud(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
         """Hook vẽ HUD bổ sung (Tim, Thanh Tiến Độ / Thanh Máu Boss)."""
         return
@@ -1054,6 +1077,7 @@ class SoloGameSession:
 
         if self.slowmo_timer > 0.0:
             self.ui.draw_slowmo_overlay(self.screen)
+        self._draw_world_lighting()
         self.fever.draw_overlay(self.screen)
 
         if self.flash_timer > 0.0:

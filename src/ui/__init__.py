@@ -161,6 +161,7 @@ class UILayer:
         boss_hp: int = 0,
         boss_max_hp: int = 1,
         boss_enraged: bool = False,
+        bar_color: Tuple[int, int, int] = (80, 225, 145),
     ) -> None:
         self.hud.draw_story_hud(
             screen,
@@ -172,6 +173,7 @@ class UILayer:
             boss_hp=boss_hp,
             boss_max_hp=boss_max_hp,
             boss_enraged=boss_enraged,
+            bar_color=bar_color,
         )
 
     def draw_pause_button(
@@ -247,6 +249,7 @@ class UILayer:
         line_text: str,
         accent_color: Tuple[int, int, int] = (255, 215, 70),
         step_label: str = "",
+        mouse_pos: Optional[Tuple[int, int]] = None,
     ) -> None:
         self.overlays.draw_dialogue_box(
             screen,
@@ -254,7 +257,11 @@ class UILayer:
             line_text=line_text,
             accent_color=accent_color,
             step_label=step_label,
+            mouse_pos=mouse_pos,
         )
+
+    def is_dialogue_skip_clicked(self, pos: Tuple[int, int]) -> bool:
+        return self.overlays.is_dialogue_skip_clicked(pos)
 
     def draw_story_victory(
         self,

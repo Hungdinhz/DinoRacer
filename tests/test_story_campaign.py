@@ -1,22 +1,62 @@
-"""Tests for Story Campaign (18 stages, 6 Bosses, Sword Parry, 1-3 Stars, Cosmic Rex unlock,
+"""Tests for Story Campaign v2 (60 stages = 6×10, 180 Stars, 12 distinct archetypes,
+Mini-Boss X-5 & Chapter Boss X-10, save migration v1->v2, S-curve CampaignScreen nav,
 Workshop Upgrades, Daily Quests, 7-Day Login Streak, and Hybrid Casual MonetizationService)."""
 from __future__ import annotations
+
+import pygame
 
 from tests._helpers import HeadlessGameTestCase
 
 
 class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
-    def test_campaign_sequential_unlock_stars_and_cosmic_rex_ending(self) -> None:
-        from config.campaign import CHAPTERS, STAGES, get_next_stage_id
+    def test_campaign_60_stages_unique_archetypes_and_cosmic_rex_ending(self) -> None:
+        from config.campaign import (
+            ARCHETYPE_COLORS,
+            BOSS_STAGE_IDS,
+            CHAPTERS,
+            FINAL_STAGE_ID,
+            STAGES,
+            STAGES_PER_CHAPTER,
+            TOTAL_CAMPAIGN_STARS,
+            get_next_stage_id,
+            get_stage,
+        )
+        from src.core.i18n import TRANSLATIONS
         from src.core.storage import get_profile, get_settings
 
         self.assertEqual(len(CHAPTERS), 6)
-        self.assertEqual(len(STAGES), 18)
+        self.assertEqual(STAGES_PER_CHAPTER, 10)
+        self.assertEqual(len(STAGES), 60)
+        self.assertEqual(TOTAL_CAMPAIGN_STARS, 180)
+        self.assertEqual(FINAL_STAGE_ID, "6-10")
+        self.assertEqual(BOSS_STAGE_IDS, ("1-10", "2-10", "3-10", "4-10", "5-10", "6-10"))
+
+        # Every stage has unique ID, unique deterministic seed, valid color, and VI/EN i18n keys
+        self.assertEqual(len({s.id for s in STAGES}), 60)
+        self.assertEqual(len({s.seed for s in STAGES}), 60)
+        for st in STAGES:
+            self.assertIn(st.archetype, ARCHETYPE_COLORS)
+            for lang in ("vi", "en"):
+                self.assertIn(st.name_key, TRANSLATIONS[lang], f"Missing {st.name_key} in {lang}")
+                for spk_k, dlg_k in st.intro_dialogue + st.outro_dialogue:
+                    self.assertIn(spk_k, TRANSLATIONS[lang], f"Missing {spk_k} in {lang}")
+                    self.assertIn(dlg_k, TRANSLATIONS[lang], f"Missing {dlg_k} in {lang}")
+
+        # Zero repeated archetypes inside any single chapter; X-5 is mini_boss; X-10 is chapter_boss
+        all_seen_archetypes = set()
+        for ch in CHAPTERS:
+            self.assertEqual(len(ch.stage_ids), 10)
+            archs = [get_stage(sid).archetype for sid in ch.stage_ids]
+            self.assertEqual(len(set(archs)), 10, f"Duplicate archetype in chapter {ch.number}: {archs}")
+            self.assertEqual(archs[4], "mini_boss")
+            self.assertEqual(archs[9], "chapter_boss")
+            all_seen_archetypes.update(archs)
+        self.assertEqual(all_seen_archetypes, set(ARCHETYPE_COLORS.keys()))
 
         profile = get_profile()
         self.assertTrue(profile.is_stage_unlocked("1-1"))
         self.assertFalse(profile.is_stage_unlocked("1-2"))
-        self.assertFalse(profile.is_stage_unlocked("6-3"))
+        self.assertFalse(profile.is_stage_unlocked("6-10"))
 
         # Clearing 1-1 unlocks 1-2 and saves stars + rewards
         is_first, _, _ = profile.record_story_stage_clear(
@@ -27,17 +67,31 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
         self.assertEqual(profile.get_stage_stars("1-1"), 3)
         self.assertEqual(profile.total_campaign_stars(), 3)
 
-        # Dev unlock toggle grants access to all 18 stages without altering saved unlock list
+        # Mini-boss clear counts mini_bosses_defeated WITHOUT polluting the 6 chapter bosses_defeated list
+        profile.record_story_stage_clear(
+            stage_id="1-5",
+            stars=2,
+            coins_earned=90,
+            gems_earned=8,
+            boss_id="storm_roc",
+            is_mini_boss=True,
+            map_id="valley",
+        )
+        self.assertNotIn("storm_roc", profile.defeated_bosses())
+        self.assertEqual(profile.data["campaign"]["mini_bosses_defeated"], 1)
+
+        # Dev unlock toggle grants access to all 60 stages without altering saved unlock list
         s = get_settings()
         s.dev_unlock_all = True
-        self.assertTrue(profile.is_stage_unlocked("6-3"))
+        self.assertTrue(profile.is_stage_unlocked("6-10"))
         s.dev_unlock_all = False
-        self.assertFalse(profile.is_stage_unlocked("6-3"))
+        self.assertFalse(profile.is_stage_unlocked("6-10"))
 
-        # Clearing final boss 6-3 sets story_cleared=True and grants Cosmic Rex!
-        self.assertIsNone(get_next_stage_id("6-3"))
+        # Clearing final boss 6-10 sets story_cleared=True and grants Cosmic Rex!
+        self.assertEqual(get_next_stage_id("1-10"), "2-1")
+        self.assertIsNone(get_next_stage_id("6-10"))
         _, _, skin_unlocked = profile.record_story_stage_clear(
-            stage_id="6-3",
+            stage_id="6-10",
             stars=3,
             coins_earned=600,
             gems_earned=80,
@@ -50,16 +104,66 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
         self.assertIn("cosmic_rex", profile.unlocked_skins())
         self.assertIn("chrono_rex", profile.defeated_bosses())
 
+    def test_save_migration_v1_to_v2_preserves_assets_and_resets_campaign(self) -> None:
+        from config.campaign import CAMPAIGN_SCHEMA_VERSION
+        from src.core.paths import get_user_file
+        from src.core.storage import _atomic_write_json, get_profile, reset_stores
+
+        p_path = get_user_file("profile.json")
+        legacy_payload = {
+            "coins": 540,
+            "gems": 42,
+            "unlocked_skins": ["dino", "dino2", "ninja_cat"],
+            "selected_skin": "ninja_cat",
+            "upgrades": {"max_hp": 3, "boss_damage": 2},
+            "campaign": {
+                "unlocked_stages": ["1-1", "1-2", "1-3", "2-1"],
+                "stars": {"1-1": 3, "1-2": 2, "1-3": 3},
+                "bosses_defeated": ["storm_roc"],
+                "story_cleared": False,
+            },
+        }
+        _atomic_write_json(p_path, legacy_payload, signed=True)
+        reset_stores()
+
+        store = get_profile()
+        # Legacy wallet, skins, upgrades preserved 100%
+        self.assertEqual(store.coins, 540)
+        self.assertEqual(store.gems, 42)
+        self.assertIn("ninja_cat", store.unlocked_skins())
+        self.assertEqual(store.get_upgrade_level("max_hp"), 3)
+        self.assertEqual(store.get_upgrade_level("boss_damage"), 2)
+        # Legacy 18-stage campaign cleanly migrated to v2 starting at 1-1
+        self.assertEqual(store.data["campaign"]["version"], CAMPAIGN_SCHEMA_VERSION)
+        self.assertEqual(store.data["campaign"]["unlocked_stages"], ["1-1"])
+        self.assertEqual(store.data["campaign"]["stars"], {})
+        self.assertEqual(store.data["campaign"]["bosses_defeated"], [])
+        self.assertFalse(store.is_story_cleared())
+
+        # Reloading migrated v2 save does NOT reset new progress again!
+        store.record_story_stage_clear("1-1", stars=3, coins_earned=30, gems_earned=2, map_id="valley")
+        reset_stores()
+        reloaded = get_profile()
+        self.assertEqual(reloaded.get_stage_stars("1-1"), 3)
+        self.assertTrue(reloaded.is_stage_unlocked("1-2"))
+
     def test_boss_battle_counter_orb_sword_parry_revive_and_victory(self) -> None:
         from src.entities.items import CounterOrbItem
         from src.entities.projectiles import BossProjectile
         from src.gameplay.story_session import StoryGameSession
 
-        sess = StoryGameSession(self.screen, stage_id="1-3")
-        # Advance intro dialogue
-        while sess.dialogue_phase != "none":
-            sess.advance_dialogue()
+        sess = StoryGameSession(self.screen, stage_id="1-10")
+        # Draw intro dialogue & verify SKIP button click hit-test works
+        sess.draw(mouse_pos=(640, 360))
+        self.assertEqual(sess.dialogue_phase, "intro")
+        skip_center = sess.ui.overlays.dialogue_skip_rect.center
+        self.assertTrue(sess.ui.is_dialogue_skip_clicked(skip_center))
+        sess.skip_dialogue()
+        self.assertEqual(sess.dialogue_phase, "none")
+
         self.assertIsNotNone(sess.boss)
+        self.assertFalse(sess.boss.is_mini)
+        self.assertFalse(sess.boss.single_phase)
         sess.boss.entering = False
         sess.boss.x = sess.boss.target_x
 
@@ -112,6 +216,134 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
 
         # Render victory card cleanly
         sess.draw(mouse_pos=(640, 360))
+
+    def test_all_new_stage_archetypes_modifiers_and_rendering(self) -> None:
+        from config.campaign import get_boss_spec
+        from src.gameplay.story_session import StoryGameSession
+
+        # coin_rush (1-2): higher coin rate & collect_coins goal
+        s_coin = StoryGameSession(self.screen, stage_id="1-2")
+        self.assertGreater(s_coin._coin_rate_mult, 2.0)
+        s_coin.coins_earned = s_coin.stage.target_value
+        self.assertTrue(s_coin._is_goal_reached())
+        s_coin.draw()
+
+        # sky_raid (1-3): high aerial_bias & dodge_aerial goal
+        s_sky = StoryGameSession(self.screen, stage_id="1-3")
+        self.assertGreaterEqual(s_sky._aerial_bias, 0.75)
+        s_sky.aerials_dodged = s_sky.stage.target_value
+        self.assertTrue(s_sky._is_goal_reached())
+        s_sky.draw()
+
+        # slash_arena (1-4): starts with 3 swords & 100% skill energy
+        s_slash = StoryGameSession(self.screen, stage_id="1-4")
+        self.assertGreaterEqual(s_slash.dino.sword_charges, 3)
+        self.assertEqual(s_slash.skill.energy, 100.0)
+        s_slash.obstacles_destroyed = s_slash.stage.target_value
+        self.assertTrue(s_slash._is_goal_reached())
+        s_slash.draw()
+
+        # mini_boss (1-5): reduced HP, single_phase (never enrages!)
+        s_mini = StoryGameSession(self.screen, stage_id="1-5")
+        s_mini.skip_dialogue()
+        self.assertIsNotNone(s_mini.boss)
+        self.assertTrue(s_mini.boss.is_mini)
+        self.assertTrue(s_mini.boss.single_phase)
+        self.assertLess(s_mini.boss.max_hp, get_boss_spec("storm_roc").max_hp)
+        s_mini.boss.take_damage(s_mini.boss.max_hp - 5)
+        self.assertFalse(s_mini.boss.enraged)
+        s_mini.draw()
+
+        # time_rush (1-6): countdown triggers timeout, revive grants +18s
+        s_time = StoryGameSession(self.screen, stage_id="1-6")
+        self.assertGreater(s_time.stage_time_limit, 0.0)
+        s_time.stage_time_remaining = 0.01
+        s_time.update(dt=0.05)
+        self.assertTrue(s_time.game_over)
+        self.assertTrue(s_time.ended_by_timeout)
+        self.assertTrue(s_time.revive_player())
+        self.assertGreaterEqual(s_time.stage_time_remaining, 17.5)
+        s_time.draw()
+
+        # hazard_gauntlet (1-7): elevated hazard_rate & dodge_obstacles goal
+        s_haz = StoryGameSession(self.screen, stage_id="1-7")
+        self.assertGreaterEqual(s_haz.hazard_spawn_rate, 0.60)
+        s_haz.obstacles_dodged = s_haz.stage.target_value
+        self.assertTrue(s_haz._is_goal_reached())
+
+        # fever_storm (1-8): boosted FEVER gauge fill multiplier
+        s_fev = StoryGameSession(self.screen, stage_id="1-8")
+        self.assertGreater(s_fev.fever.gain_mult, 1.5)
+        s_fev.fever.add_gauge(20.0)
+        self.assertGreater(s_fev.fever.gauge, 30.0)
+        s_fev.draw()
+
+        # sudden_death (1-9 & 5-9): hp_override + starting shield
+        s_sd1 = StoryGameSession(self.screen, stage_id="1-9")
+        self.assertEqual(s_sd1.max_hp, 2)
+        self.assertTrue(s_sd1.dino.has_shield)
+        s_sd5 = StoryGameSession(self.screen, stage_id="5-9")
+        self.assertEqual(s_sd5.max_hp, 1)
+        self.assertTrue(s_sd5.dino.has_shield)
+
+        # night_raid (2-4): spotlight renders cleanly before HUD
+        s_night = StoryGameSession(self.screen, stage_id="2-4")
+        self.assertTrue(s_night.stage.modifiers.night_mode)
+        s_night.draw()
+        self.assertIsNotNone(s_night._night_surface)
+
+        # turbo_run (3-6): boosted min target speed & wider gap_mult
+        s_turbo = StoryGameSession(self.screen, stage_id="3-6")
+        self.assertGreater(s_turbo._gap_mult, 1.2)
+        self.assertGreater(s_turbo._compute_target_speed(7.5), 9.0)
+
+    def test_campaign_screen_s_curve_navigation_and_dev_toggle(self) -> None:
+        from src.core.storage import get_settings
+        from src.ui.screens.campaign_screen import (
+            draw_campaign_screen,
+            handle_campaign_click,
+            handle_campaign_key,
+        )
+        from src.ui.screens.menu_router import MenuRouter
+
+        router = MenuRouter(self.screen)
+        router.state = "campaign"
+        router.campaign_chapter = 0
+        router.campaign_stage_idx = 0
+        draw_campaign_screen(router, mouse_pos=(640, 360))
+        self.assertEqual(len(router._campaign_chapter_rects), 6)
+        self.assertEqual(len(router._campaign_stage_rects), 10)
+
+        # S-curve keyboard nav: 0 -> RIGHT -> 1 -> DOWN -> 8 -> LEFT -> 9 (Stage 1-10!) -> UP -> 0
+        handle_campaign_key(router, pygame.K_RIGHT)
+        self.assertEqual(router.campaign_stage_idx, 1)
+        handle_campaign_key(router, pygame.K_DOWN)
+        self.assertEqual(router.campaign_stage_idx, 8)
+        handle_campaign_key(router, pygame.K_LEFT)
+        self.assertEqual(router.campaign_stage_idx, 9)
+        handle_campaign_key(router, pygame.K_UP)
+        self.assertEqual(router.campaign_stage_idx, 0)
+
+        # Chapter switching via E / Q
+        handle_campaign_key(router, pygame.K_e)
+        self.assertEqual(router.campaign_chapter, 1)
+        handle_campaign_key(router, pygame.K_q)
+        self.assertEqual(router.campaign_chapter, 0)
+
+        # Enter launches unlocked Stage 1-1
+        self.assertEqual(handle_campaign_key(router, pygame.K_RETURN), "Story:1-1")
+
+        # Clicking already-selected unlocked node 1-1 launches immediately
+        hit_r0 = router._campaign_stage_rects[0][0]
+        self.assertEqual(handle_campaign_click(router, hit_r0.center), "Story:1-1")
+
+        # F9 toggles dev unlock all cleanly
+        s = get_settings()
+        self.assertFalse(s.dev_unlock_all)
+        handle_campaign_key(router, pygame.K_F9)
+        self.assertTrue(s.dev_unlock_all)
+        handle_campaign_key(router, pygame.K_F9)
+        self.assertFalse(s.dev_unlock_all)
 
     def test_workshop_upgrades_daily_quests_streak_and_monetization(self) -> None:
         from src.core.monetization import get_monetization, reset_monetization

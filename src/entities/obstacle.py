@@ -366,19 +366,23 @@ def create_obstacle(
     silent: bool = False,
     rng=None,
     map_id: str = "valley",
+    aerial_bias: float = 0.30,
 ) -> Obstacle:
     r = rng if rng is not None else random
     cfg = get_map_config(map_id)
+    bias = max(0.05, min(0.90, float(aerial_bias)))
     roll = r.random()
-    if cfg.special_kind != "none" and roll < 0.14:
+    if roll < bias:
+        if cfg.special_kind == "wisp" and r.random() < 0.25:
+            return HoverWispObstacle(x, speed, ground_y=ground_y, silent=silent, rng=r, map_id=map_id)
+        return Bird(x, speed, ground_y=ground_y, silent=silent, rng=r, map_id=map_id)
+    if cfg.special_kind != "none" and r.random() < 0.20:
         if cfg.special_kind == "tumbleweed":
             return RollingObstacle(x, speed, ground_y=ground_y, map_id=map_id)
         if cfg.special_kind == "wisp":
             return HoverWispObstacle(x, speed, ground_y=ground_y, silent=silent, rng=r, map_id=map_id)
         return SpecialGroundObstacle(x, speed, ground_y=ground_y, map_id=map_id, variant=cfg.special_kind)
-    if roll < 0.70:
-        return Cactus(x, speed, ground_y=ground_y, rng=r, map_id=map_id)
-    return Bird(x, speed, ground_y=ground_y, silent=silent, rng=r, map_id=map_id)
+    return Cactus(x, speed, ground_y=ground_y, rng=r, map_id=map_id)
 
 
 def compute_safe_obstacle_gap(game_speed: float, prev_was_bird: bool = False) -> tuple[float, float]:
