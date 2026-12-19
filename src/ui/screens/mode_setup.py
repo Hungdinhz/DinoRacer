@@ -1,8 +1,8 @@
 """
-Mode Setup Screens - Màn hình thiết lập chế độ chơi:
+Mode Setup Screens (1-Lane Mario Platformer Unified):
 - Solo Mode (Độ khó + Bản đồ/Auto-Cycle + Classic / Time Attack / Endless)
-- PVE Setup (Loại AI + Độ khó AI + Độ khó game + 2 làn Giống/Khác + Bản đồ)
-- PVP Setup (Độ khó game + 2 làn Giống/Khác + Bản đồ)
+- PvE 1-Lane Setup (Độ khó Bot + Số lượng Bot + Chế độ Race/Boss Co-op + Bản đồ)
+- PvP 1-Lane Setup (Độ khó + Bản đồ + Local 2P chung bàn phím)
 """
 from __future__ import annotations
 
@@ -43,30 +43,15 @@ def draw_solo_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> None:
         router.font_small,
         router.font_tiny,
         router._option_pills,
-        t("solo_style_label"),
-        "solo_style",
-        [("platformer", t("style_platformer")), ("runner", t("style_runner"))],
-        s.solo_style,
-        y=104,
-        mouse_pos=mouse_pos,
-        card_x=160,
-        card_w=960,
-        row_h=44,
-    )
-    draw_pill_row(
-        router.screen,
-        router.font_small,
-        router.font_tiny,
-        router._option_pills,
         t("set_difficulty"),
         "difficulty",
         [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
         s.difficulty,
-        y=156,
+        y=132,
         mouse_pos=mouse_pos,
         card_x=160,
         card_w=960,
-        row_h=44,
+        row_h=48,
     )
     draw_pill_row(
         router.screen,
@@ -77,20 +62,20 @@ def draw_solo_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> None:
         "selected_map",
         get_map_options(include_cycle=True),
         s.selected_map,
-        y=208,
+        y=194,
         mouse_pos=mouse_pos,
         card_x=160,
         card_w=960,
-        row_h=44,
+        row_h=48,
     )
-    draw_map_trait_hint(router.screen, router.font_tiny, s.selected_map, y=268)
+    draw_map_trait_hint(router.screen, router.font_tiny, s.selected_map, y=262)
 
     entries = get_solo_entries()
     router._button_rects = []
-    btn_w, btn_h = 720, 74
+    btn_w, btn_h = 720, 76
     start_y = 294
     for idx, (lk, dk, _) in enumerate(entries):
-        rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 88, btn_w, btn_h)
+        rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 92, btn_w, btn_h)
         router._button_rects.append(rect)
         draw_animated_button(
             router.screen,
@@ -106,22 +91,36 @@ def draw_solo_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> None:
 
 
 def draw_pve_setup_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> None:
-    title = router.font_sub.render(t("select_ai_title"), True, (255, 215, 80))
+    title = router.font_sub.render("PvE — 1 Lane Cùng Bot AI", True, (255, 215, 80))
     router.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 74)))
 
     s = get_settings()
     active_map = "valley" if s.selected_map == "cycle" else s.selected_map
+    bot_count_val = str(getattr(router, "selected_bot_count", 2))
+    pve_mode_val = getattr(router, "selected_pve_mode", "race")
     router._option_pills = []
     draw_pill_row(
         router.screen,
         router.font_small,
         router.font_tiny,
         router._option_pills,
-        t("ai_opponent_label"),
-        "ai_type",
-        [("neat", t("ai_neat")), ("supervised", t("ai_supervised")), ("hybrid", t("ai_hybrid"))],
-        router.selected_ai_type,
-        y=112,
+        "Chế độ PvE",
+        "pve_mode",
+        [("race", "Đua về đích"), ("boss", "Boss Co-op")],
+        pve_mode_val,
+        y=118,
+        mouse_pos=mouse_pos,
+    )
+    draw_pill_row(
+        router.screen,
+        router.font_small,
+        router.font_tiny,
+        router._option_pills,
+        "Số lượng Bot",
+        "bot_count",
+        [("1", "1 Bot"), ("2", "2 Bots"), ("3", "3 Bots")],
+        bot_count_val,
+        y=180,
         mouse_pos=mouse_pos,
     )
     draw_pill_row(
@@ -133,31 +132,7 @@ def draw_pve_setup_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> N
         "ai_difficulty",
         [("easy", t("diff_easy")), ("medium", t("diff_medium")), ("hard", t("diff_hard"))],
         s.ai_difficulty,
-        y=170,
-        mouse_pos=mouse_pos,
-    )
-    draw_pill_row(
-        router.screen,
-        router.font_small,
-        router.font_tiny,
-        router._option_pills,
-        t("set_difficulty"),
-        "difficulty",
-        [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
-        s.difficulty,
-        y=228,
-        mouse_pos=mouse_pos,
-    )
-    draw_pill_row(
-        router.screen,
-        router.font_small,
-        router.font_tiny,
-        router._option_pills,
-        t("lane_sync_label"),
-        "lane_sync",
-        [("same", t("lane_same")), ("different", t("lane_diff"))],
-        s.lane_sync,
-        y=286,
+        y=242,
         mouse_pos=mouse_pos,
     )
     draw_pill_row(
@@ -169,10 +144,17 @@ def draw_pve_setup_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> N
         "selected_map",
         get_map_options(include_cycle=False),
         active_map,
-        y=344,
+        y=304,
         mouse_pos=mouse_pos,
     )
-    draw_map_trait_hint(router.screen, router.font_tiny, active_map, y=412)
+    draw_map_trait_hint(router.screen, router.font_tiny, active_map, y=374)
+
+    hint = router.font_tiny.render(
+        "Tất cả nhân vật đi chung 1 màn hình (đi xuyên nhau, Bot mờ ~60% kèm nhãn [BOT])",
+        True,
+        (165, 225, 255),
+    )
+    router.screen.blit(hint, hint.get_rect(center=(gs.SCREEN_WIDTH // 2, 412)))
 
     start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 444, 440, 62)
     router._button_rects = [start_rect]
@@ -190,7 +172,7 @@ def draw_pve_setup_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> N
 
 
 def draw_pvp_setup_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> None:
-    title = router.font_sub.render(t("pvp_setup_title"), True, (255, 215, 80))
+    title = router.font_sub.render("PvP — 1 Lane Đối Kháng", True, (255, 215, 80))
     router.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 82)))
 
     s = get_settings()
@@ -205,19 +187,7 @@ def draw_pvp_setup_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> N
         "difficulty",
         [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
         s.difficulty,
-        y=142,
-        mouse_pos=mouse_pos,
-    )
-    draw_pill_row(
-        router.screen,
-        router.font_small,
-        router.font_tiny,
-        router._option_pills,
-        t("lane_sync_label"),
-        "lane_sync",
-        [("same", t("lane_same")), ("different", t("lane_diff"))],
-        s.lane_sync,
-        y=208,
+        y=152,
         mouse_pos=mouse_pos,
     )
     draw_pill_row(
@@ -229,15 +199,19 @@ def draw_pvp_setup_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> N
         "selected_map",
         get_map_options(include_cycle=False),
         active_map,
-        y=274,
+        y=222,
         mouse_pos=mouse_pos,
     )
-    draw_map_trait_hint(router.screen, router.font_tiny, active_map, y=344)
+    draw_map_trait_hint(router.screen, router.font_tiny, active_map, y=296)
 
-    ctrl = router.font_small.render(t("info_pvp"), True, (150, 220, 255))
-    router.screen.blit(ctrl, ctrl.get_rect(center=(gs.SCREEN_WIDTH // 2, 382)))
+    ctrl = router.font_small.render(
+        "P1: Mũi tên / Space / T / Q   |   P2: WASD / F / E   (Chém kiếm & Dẫm đầu cướp 5 Xu!)",
+        True,
+        (150, 220, 255),
+    )
+    router.screen.blit(ctrl, ctrl.get_rect(center=(gs.SCREEN_WIDTH // 2, 356)))
 
-    start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 428, 440, 64)
+    start_rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - 220, 418, 440, 64)
     router._button_rects = [start_rect]
     draw_animated_button(
         router.screen,

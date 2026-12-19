@@ -22,12 +22,41 @@ from src.core.utils import get_gradient_bg
 _bg_cache: dict = {}
 _tile_cache: dict = {}
 _haze_cache: dict = {}
+_fg_tree_cache: dict = {}
 
 
 def clear_world_cache() -> None:
     _bg_cache.clear()
     _tile_cache.clear()
     _haze_cache.clear()
+    _fg_tree_cache.clear()
+
+
+def _get_foreground_parallax_layer(map_id: str, w: int, h: int) -> pygame.Surface:
+    """Layer 3 Parallax: pixel-art silhouettes (cây/đá/tàn tích) tạo chiều sâu trước tile."""
+    key = (map_id, w, h)
+    if key in _fg_tree_cache:
+        return _fg_tree_cache[key]
+    from src.entities.level_tiles import BIOME_TILE_PALETTES
+    pal = BIOME_TILE_PALETTES.get(map_id, BIOME_TILE_PALETTES["valley"])
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    sil = (*pal["fill_dark"], 135)
+    hi = (*pal["top"], 90)
+    rng = random.Random(hash(map_id) & 0xFFFF)
+    x = 24
+    while x < w:
+        tree_h = rng.randint(68, 128)
+        trunk_w = rng.randint(14, 22)
+        base_y = h - 92
+        pygame.draw.rect(surf, sil, (x, base_y - tree_h // 2, trunk_w, tree_h // 2 + 12))
+        cw = rng.randint(52, 84)
+        ch = rng.randint(36, 54)
+        cx = x + trunk_w // 2
+        pygame.draw.rect(surf, sil, (cx - cw // 2, base_y - tree_h, cw, ch))
+        pygame.draw.rect(surf, hi, (cx - cw // 2, base_y - tree_h, cw, 6))
+        x += rng.randint(145, 225)
+    _fg_tree_cache[key] = surf
+    return surf
 
 
 def _get_bg_image(index: int, w: int, h: int) -> Optional[pygame.Surface]:
@@ -278,15 +307,21 @@ class WorldRenderer:
             mid_img = None
 
         if far_img is not None:
-            far_off = int(camera_x * 0.14) % self.width
+            # 3-layer parallax: 0.10x distant mountains -> 0.28x mid hills -> 0.48x foreground trees + haze
+            far_off = int(round(camera_x * 0.10)) % self.width
             x1 = -far_off
             screen.blit(far_img, (x1, 0))
             screen.blit(far_img, (x1 + self.width, 0))
             if mid_img is not None:
-                mid_off = int(camera_x * 0.36) % self.width
+                mid_off = int(round(camera_x * 0.28)) % self.width
                 mx1 = -mid_off
                 screen.blit(mid_img, (mx1, 0))
                 screen.blit(mid_img, (mx1 + self.width, 0))
+            fg_layer = _get_foreground_parallax_layer(map_id, self.width, self.height)
+            fg_off = int(round(camera_x * 0.48)) % self.width
+            fx1 = -fg_off
+            screen.blit(fg_layer, (fx1, 0))
+            screen.blit(fg_layer, (fx1 + self.width, 0))
             screen.blit(
                 _get_horizon_haze(
                     self.width,

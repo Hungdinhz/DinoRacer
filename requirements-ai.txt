@@ -1,0 +1,10 @@
+# Optional AI training & ONNX inference packages for Stage 6.
+# Note: Game runtime & Online server work seamlessly without these via
+# RuleBasedPlatformerBot reading the exact same 36-dim fair observation vector.
+gymnasium>=0.29
+stable-baselines3>=2.3
+torch>=2.2
+onnx>=1.16
+onnxruntime>=1.18
+tensorboard>=2.16
+numpy>=1.26

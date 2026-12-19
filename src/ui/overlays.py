@@ -21,6 +21,56 @@ from src.core.storage import get_settings
 from src.core.utils import GO_DANGER, GO_RED, get_cached_font, get_overlay_surface
 
 
+def format_nameplate_text(name: str, max_len: int = 14) -> str:
+    """Truncate display name cleanly at 14 chars with ellipsis '…'."""
+    s = (name or "Player").strip()
+    if len(s) > max_len:
+        return s[:max_len] + "…"
+    return s
+
+
+def draw_nameplate(
+    screen: pygame.Surface,
+    cx: int,
+    head_top_y: int,
+    name: str,
+    is_local: bool = False,
+    is_bot: bool = False,
+) -> pygame.Rect:
+    """Vẽ tên người chơi/bot sắc nét có viền tối trên đầu nhân vật, tự canh giữa theo scale.
+    Nhân vật của mình có mũi tên vàng '▼' phía trên; Bot có nhãn nhỏ '[BOT]'.
+    """
+    font = get_cached_font("vn", 14, bold=True)
+    short = format_nameplate_text(name, 14)
+    label = f"[BOT] {short}" if is_bot else short
+    fg = (255, 240, 145) if is_local else ((155, 232, 255) if is_bot else (240, 244, 255))
+    outline_col = (14, 16, 26)
+
+    txt = font.render(label, True, fg)
+    out = font.render(label, True, outline_col)
+    tx = int(round(cx - txt.get_width() * 0.5))
+    ty = int(round(head_top_y - txt.get_height() - 10))
+
+    # Pill background rất nhẹ tăng độ tương phản trên mọi biome
+    pad_x, pad_y = 5, 2
+    bg_rect = pygame.Rect(tx - pad_x, ty - pad_y, txt.get_width() + pad_x * 2, txt.get_height() + pad_y * 2)
+    pill = get_overlay_surface(bg_rect.w, bg_rect.h, (12, 16, 28, 155 if is_local else 115))
+    screen.blit(pill, bg_rect.topleft)
+
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        screen.blit(out, (tx + dx, ty + dy))
+    screen.blit(txt, (tx, ty))
+
+    if is_local:
+        # Mũi tên tam giác vàng nhận diện người chơi cục bộ (không dùng Unicode emoji!)
+        ax = int(round(cx))
+        ay = bg_rect.top - 4
+        pygame.draw.polygon(screen, (255, 220, 65), [(ax - 6, ay - 8), (ax + 6, ay - 8), (ax, ay)])
+        pygame.draw.polygon(screen, outline_col, [(ax - 6, ay - 8), (ax + 6, ay - 8), (ax, ay)], 1)
+
+    return bg_rect
+
+
 class OverlayRenderer:
     """Quản lý hiển thị & bắt click cho Countdown, Tutorial, Pause và Game Over."""
 

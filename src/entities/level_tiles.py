@@ -128,10 +128,26 @@ BIOME_TILE_PALETTES: dict[str, dict[str, tuple[int, int, int]]] = {
 }
 
 _tile_surf_cache: dict[tuple, pygame.Surface] = {}
+_biome_atlas_cache: dict[tuple[str, int], pygame.Surface] = {}
 
 
 def clear_tile_cache() -> None:
     _tile_surf_cache.clear()
+    _biome_atlas_cache.clear()
+
+
+def get_biome_tile_atlas(map_id: str, ts: int = gs.TILE_SIZE) -> pygame.Surface:
+    """Pre-bake 1 Biome Tile Atlas surface (13 tile slots x 2 air-above rows) for optimal 60FPS blitting."""
+    key = (map_id, int(ts))
+    atlas = _biome_atlas_cache.get(key)
+    if atlas is not None:
+        return atlas
+    atlas = pygame.Surface((ts * 13, ts * 2), pygame.SRCALPHA)
+    for ttype in range(1, 13):
+        atlas.blit(_get_cached_tile_surface(map_id, ttype, False, ts), (ttype * ts, 0))
+        atlas.blit(_get_cached_tile_surface(map_id, ttype, True, ts), (ttype * ts, ts))
+    _biome_atlas_cache[key] = atlas
+    return atlas
 
 
 def _get_palette(map_id: str) -> dict[str, tuple[int, int, int]]:
@@ -282,14 +298,22 @@ class InteractiveBlock:
                 self.bump_vel = 0.0
 
     def trigger_bump(self, strong: bool = False) -> tuple[Optional[str], bool]:
-        """Trả về (reward_kind_or_None, shattered_brick)."""
+        """Trả về (reward_kind_or_None, shattered_brick).
+        Quy tắc chuẩn Mario:
+        - BRICK: nhân vật nhỏ (không FEVER) chỉ nảy/rung gạch, KHÔNG vỡ!
+                 nhân vật to (colossal_mode) hoặc FEVER/Ground Pound thì phá vỡ gạch!
+        - QUESTION / QUESTION_MULTI: nảy lên, nhả vật phẩm/xu, hóa xám USED_BLOCK khi hết lượt.
+        """
         if self.tile_type == TileType.BRICK:
-            if strong or self.hits_left <= 1:
+            if strong:
                 return ("coin" if self.reward == "coin_hidden" else None), True
-            self.hits_left -= 1
             self.bump_vel = -180.0
-            self.bump_offset = -2.0
-            return "coin", False
+            self.bump_offset = -3.0
+            if self.reward == "coin_hidden" and self.hits_left > 0:
+                self.hits_left -= 1
+                self.reward = "none"
+                return "coin", False
+            return None, False
 
         if self.tile_type in (TileType.QUESTION, TileType.QUESTION_MULTI):
             if self.hits_left <= 0:
@@ -473,7 +497,9 @@ class TileMap:
         c1 = min(self.cols - 1, int((cam_x + view_w) // ts) + 1)
         r0 = max(0, int(cam_y // ts) - 1)
         r1 = min(self.rows - 1, int((cam_y + view_h) // ts) + 1)
-        icx, icy = int(cam_x), int(cam_y)
+        icx, icy = int(round(cam_x)), int(round(cam_y))
+        atlas = get_biome_tile_atlas(self.map_id, ts)
+        pal = _get_palette(self.map_id)
 
         for r in range(r0, r1 + 1):
             row_data = self.grid[r]
@@ -486,18 +512,24 @@ class TileMap:
                 sy = sy_base
                 blk = self.blocks.get((c, r))
                 if blk is not None and blk.bump_offset != 0.0:
-                    sy += int(blk.bump_offset)
+                    sy += int(round(blk.bump_offset))
 
                 has_air_above = (r == 0) or (self.grid[r - 1][c] not in SOLID_TILES)
-                surf = _get_cached_tile_surface(self.map_id, tt, has_air_above, ts)
-                screen.blit(surf, (sx, sy))
+                atlas_y = ts if has_air_above else 0
+                screen.blit(atlas, (sx, sy), (tt * ts, atlas_y, ts, ts))
+
+                # Animated swaying grass blades on exposed top SOLID tiles
+                if tt == TileType.SOLID and has_air_above:
+                    sway = int(round(math.sin(time_sec * 3.4 + c * 0.9) * 2.0))
+                    for gx in (8, 24, 38):
+                        pygame.draw.line(screen, pal["top_hi"], (sx + gx, sy), (sx + gx + sway, sy - 4), 2)
 
                 # Hiệu ứng ánh kim nhẹ trên khối ? hoặc sóng dung nham
                 if tt in (TileType.QUESTION, TileType.QUESTION_MULTI):
                     if int(time_sec * 4.0 + c) % 4 == 0:
                         pygame.draw.rect(screen, (255, 252, 210), (sx + 4, sy + 4, ts - 8, 4), border_radius=2)
                 elif tt == TileType.LAVA:
-                    wave = int(math.sin(time_sec * 6.0 + c * 1.1) * 3)
+                    wave = int(round(math.sin(time_sec * 6.0 + c * 1.1) * 3))
                     pygame.draw.circle(screen, (255, 232, 110), (sx + ts // 2, sy + 10 + wave), 4)
 
 

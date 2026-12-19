@@ -15,9 +15,40 @@ import pygame
 
 import config.settings as gs
 from config.maps import get_map_config
+from src.core.resources import load_image
 from src.entities.level_tiles import TileMap
-from src.entities.obstacle import _get_aerial_frames
 from src.entities.projectiles import BossProjectile
+
+_aerial_frames_cache: dict[tuple[str, int, int], list[pygame.Surface]] = {}
+
+
+def _outline_sprite(sprite: pygame.Surface, lift: int = 20) -> pygame.Surface:
+    w, h = sprite.get_size()
+    out = pygame.Surface((w, h), pygame.SRCALPHA)
+    mask = pygame.mask.from_surface(sprite)
+    dark = mask.to_surface(setcolor=(14, 10, 22, 245), unsetcolor=(0, 0, 0, 0))
+    for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        out.blit(dark, (ox, oy))
+    bright = sprite.copy()
+    if lift > 0:
+        bright.fill((lift, lift, lift, 0), special_flags=pygame.BLEND_RGBA_ADD)
+    out.blit(bright, (0, 0))
+    return out
+
+
+def _get_aerial_frames(map_id: str, w: int, h: int) -> list[pygame.Surface]:
+    key = (map_id, w, h)
+    if key not in _aerial_frames_cache:
+        cfg = get_map_config(map_id)
+        frames: list[pygame.Surface] = []
+        for path in cfg.aerial_frames:
+            img = load_image(path, (w, h))
+            if img is not None:
+                frames.append(_outline_sprite(img, lift=24))
+        if not frames and map_id != "valley":
+            return _get_aerial_frames("valley", w, h)
+        _aerial_frames_cache[key] = frames
+    return _aerial_frames_cache[key]
 
 _BIOME_ENEMY_COLORS: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
     "valley": ((188, 98, 56), (72, 186, 86)),

@@ -102,7 +102,8 @@ def load_image(rel_image_path: str, scale=None) -> pygame.Surface | None:
         if os.path.exists(full):
             img = pygame.image.load(full).convert_alpha()
             if scale:
-                img = pygame.transform.smoothscale(img, scale)
+                # Nearest-neighbor scaling to preserve razor-sharp pixel art
+                img = pygame.transform.scale(img, scale)
     except pygame.error:
         img = None
     _img_cache[key] = img
@@ -202,6 +203,40 @@ def get_item_sprite(item_type: str) -> pygame.Surface | None:
     if not _item_sprites:
         preload_item_sprites()
     return _item_sprites.get(item_type)
+
+
+def get_avatar_head_surface(avatar_id: str, size: int = 34) -> pygame.Surface:
+    """Cắt/tạo ảnh đại diện hình tròn pixel-art từ đầu nhân vật (mặc định: Slime King)."""
+    key = ("_avatar_head_", avatar_id, int(size))
+    if key in _img_cache:
+        return _img_cache[key]
+
+    out = pygame.Surface((size, size), pygame.SRCALPHA)
+    frames = get_character_sheet(avatar_id or "slime_king", "idle", 3, 80, 80)
+    if not frames:
+        frames = get_character_sheet("slime_king", "idle", 3, 80, 80)
+    if not frames:
+        frames = get_character_sheet("dino", "idle", 3, 80, 80)
+
+    if frames:
+        src = frames[0]
+        # Vùng đầu nằm phần nửa trên khung sprite; căn giữa crop vuông để không méo hình
+        crop = pygame.Rect(14, 14, 52, 52)
+        head = pygame.Surface((crop.w, crop.h), pygame.SRCALPHA)
+        head.blit(src, (0, 0), crop)
+        scaled = pygame.transform.scale(head, (size, size))
+        # Mặt nạ tròn sắc nét
+        mask_surf = pygame.Surface((size, size), pygame.SRCALPHA)
+        pygame.draw.circle(mask_surf, (255, 255, 255, 255), (size // 2, size // 2), size // 2)
+        scaled.blit(mask_surf, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        out.blit(scaled, (0, 0))
+    else:
+        pygame.draw.circle(out, (72, 232, 185), (size // 2, size // 2), size // 2)
+        pygame.draw.circle(out, (16, 20, 32), (size // 2 - 5, size // 2), 3)
+        pygame.draw.circle(out, (16, 20, 32), (size // 2 + 5, size // 2), 3)
+
+    _img_cache[key] = out
+    return out
 
 
 def clear_resource_cache() -> None:

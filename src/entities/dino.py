@@ -97,7 +97,8 @@ class Dino:
 
         # Trạng thái Active Skills & Địa hình tương tác
         self.phantom_mode: bool = False       # Ghost Knight: xuyên vật cản, bán trong suốt
-        self.colossal_mode: bool = False      # Slime King: phóng to 2.1x đè bẹp vật cản
+        self.colossal_mode: bool = False      # Slime King: phóng to 2.0x (hitbox 72x116 / cúi 72x68)
+        self.pending_colossal: bool = False   # Chờ thoát khe hẹp để phóng to an toàn
         self.flight_mode: bool = False        # Astro Capy: bay tự do không trọng lực
         self.zone_gravity_mult: float = 1.0   # Low-G Neon zone override
         self._support_y: int = ground_y       # Mặt đỡ động (ground_y hoặc ElevatedPlatform.y)
@@ -381,9 +382,14 @@ class Dino:
 
     # ==================== MARIO 2D ACTION-PLATFORMER PHYSICS ====================
 
+    @property
+    def scale(self) -> float:
+        return gs.PLAT_BIG_SCALE if self.colossal_mode else 1.0
+
     def _hitbox_size(self, ducking: Optional[bool] = None) -> tuple[int, int]:
+        from src.sim.constants import compute_hitbox_size
         is_d = (self.is_ducking or self.is_sliding) if ducking is None else ducking
-        return gs.PLAT_DINO_HITBOX_W, (gs.PLAT_DINO_DUCK_H if is_d else gs.PLAT_DINO_HITBOX_H)
+        return compute_hitbox_size(self.colossal_mode, is_d)
 
     def _sync_from_hitbox(self, hb_left: float, hb_bottom: float) -> None:
         w, _ = self._hitbox_size()
@@ -392,11 +398,71 @@ class Dino:
         self._cached_rect = None
 
     def _can_stand_up(self, tilemap) -> bool:
-        w, h_stand = gs.PLAT_DINO_HITBOX_W, gs.PLAT_DINO_HITBOX_H
-        left = int(self.x + (self.width - w) * 0.5)
-        bottom = int(self.y + self.height)
+        w, h_stand = self._hitbox_size(False)
+        left = int(round(self.x + (self.width - w) * 0.5))
+        bottom = int(round(self.y + self.height))
         stand_rect = pygame.Rect(left, bottom - h_stand, w, h_stand)
         return len(tilemap.query_solid_tiles(stand_rect)) == 0
+
+    def _is_rect_clear(self, rect: pygame.Rect, tilemap) -> bool:
+        if rect.left < 2 or rect.right > tilemap.pixel_width - 2:
+            return False
+        return len(tilemap.query_solid_tiles(rect)) == 0
+
+    def unstick_from_solids(self, tilemap, max_radius: int = 96) -> bool:
+        """Đẩy nhân vật ra vị trí trống gần nhất nếu bị kẹt trong tile rắn (ví dụ khi đổi kích cỡ)."""
+        if tilemap is None:
+            return True
+        cur = self.get_rect()
+        if self._is_rect_clear(cur, tilemap):
+            return True
+        for r in range(4, max_radius + 1, 4):
+            for dx, dy in ((0, -r), (-r, 0), (r, 0), (-r, -r), (r, -r), (0, r), (-r, r), (r, r)):
+                cand = cur.move(dx, dy)
+                if self._is_rect_clear(cand, tilemap):
+                    self._sync_from_hitbox(float(cand.left), float(cand.bottom))
+                    return True
+        return False
+
+    def set_colossal_mode(self, enabled: bool, tilemap=None) -> bool:
+        """Chuyển đổi an toàn giữa kích cỡ nhỏ (1.0x) và to (2.0x), không bao giờ kẹt trong tường."""
+        from src.sim.constants import compute_hitbox_size
+
+        self._cached_rect = None
+        if enabled:
+            if self.colossal_mode:
+                self.pending_colossal = False
+                return True
+            if tilemap is None:
+                self.colossal_mode = True
+                self.pending_colossal = False
+                return True
+            w, h = compute_hitbox_size(True, self.is_ducking or self.is_sliding)
+            cx = self.x + self.width * 0.5
+            bottom = self.y + self.height
+            target = pygame.Rect(int(round(cx - w * 0.5)), int(round(bottom - h)), w, h)
+            if self._is_rect_clear(target, tilemap):
+                self.colossal_mode = True
+                self.pending_colossal = False
+                self._cached_rect = None
+                return True
+            for r in range(4, 97, 4):
+                for dx, dy in ((0, -r), (-r, 0), (r, 0), (-r, -r), (r, -r), (0, r), (-r, r), (r, r)):
+                    cand = target.move(dx, dy)
+                    if self._is_rect_clear(cand, tilemap):
+                        self.colossal_mode = True
+                        self.pending_colossal = False
+                        self._sync_from_hitbox(float(cand.left), float(cand.bottom))
+                        return True
+            # Khe quá hẹp -> trì hoãn phóng to tới khi thoát ra ngoài!
+            self.pending_colossal = True
+            return False
+
+        self.pending_colossal = False
+        self.colossal_mode = False
+        self._cached_rect = None
+        self.unstick_from_solids(tilemap)
+        return True
 
     def trigger_stomp_bounce(self, jump_held: bool = False) -> None:
         """Bật nảy lên sau khi dẫm đầu quái hoặc Boss (giữ phím nhảy để bật siêu cao!)."""
@@ -464,6 +530,10 @@ class Dino:
             self.slide_timer = max(0.0, self.slide_timer - dt)
             if self.slide_timer <= 0.0:
                 self.is_sliding = False
+
+        # Thử hoàn tất phóng to đang trì hoãn nếu nhân vật đã rời khỏi khe hẹp
+        if self.pending_colossal and not self.colossal_mode:
+            self.set_colossal_mode(True, tilemap)
 
         # Bắt sự kiện nhấn nhảy vào Jump Buffer ngay từ đầu
         if inp.jump_pressed:
@@ -941,7 +1011,7 @@ class Dino:
                 best = min(solid_tiles, key=lambda item: abs(item[3].centerx - dino_cx))
                 c, r, tt, trect = best
                 hb_bottom = float(trect.bottom + h)
-                self.vel_y = 30.0
+                self.vel_y = 60.0
                 if tt in (TileType.QUESTION, TileType.QUESTION_MULTI, TileType.BRICK):
                     ev.bumped_blocks.append((c, r))
 
@@ -969,15 +1039,15 @@ class Dino:
 
     def get_rect(self) -> pygame.Rect:
         duck_flag = self.is_ducking or self.is_sliding
-        key = (int(self.x), int(self.y), duck_flag, self.platformer_mode)
+        key = (int(round(self.x)), int(round(self.y)), duck_flag, self.platformer_mode, self.colossal_mode)
         if self._cached_rect is not None and self._cached_rect_key == key:
             return self._cached_rect
 
         if self.platformer_mode:
             w, h = self._hitbox_size(duck_flag)
             rect = pygame.Rect(
-                int(self.x + (self.width - w) * 0.5),
-                int(self.y + self.height - h),
+                int(round(self.x + (self.width - w) * 0.5)),
+                int(round(self.y + self.height - h)),
                 w,
                 h,
             )
@@ -1034,69 +1104,70 @@ class Dino:
         screen: pygame.Surface,
         camera_offset: tuple[int, int] = (0, 0),
         shadow_floor_y: Optional[int] = None,
+        alpha: int = 255,
     ) -> None:
-        ox, oy = camera_offset
-        floor_y = shadow_floor_y if shadow_floor_y is not None else (int(self.y + self.height) if self.platformer_mode else self.ground_y)
-        altitude = max(0.0, (floor_y - self.height) - self.y)
+        ox, oy = int(round(camera_offset[0])), int(round(camera_offset[1]))
+        hb = self.get_rect()
+        scale_val = self.scale
+        floor_y = shadow_floor_y if shadow_floor_y is not None else (int(round(self.y + self.height)) if self.platformer_mode else self.ground_y)
+        altitude = max(0.0, float(floor_y - hb.bottom))
         if altitude < 220.0:
             shadow_scale = max(0.35, 1.0 - altitude / 240.0)
-            sw = int(52 * shadow_scale)
-            sh = max(6, int(11 * shadow_scale))
-            sx = int(self.x + self.width * 0.5 - sw * 0.5 - ox)
-            sy = int(floor_y - 8 - oy)
+            sw = int(round(50 * scale_val * shadow_scale))
+            sh = max(6, int(round(10 * shadow_scale)))
+            sx = int(round(hb.centerx - sw * 0.5 - ox))
+            sy = int(round(floor_y - 6 - oy))
             pygame.draw.ellipse(screen, (25, 22, 32), (sx, sy, sw, sh))
 
         if self.invuln_timer > 0.0 and int(self.invuln_timer * 18) % 2 == 0:
             return
 
-        cx = int(self.x + self.width * 0.5 - ox)
-        cy = int(self.y + self.height * (0.68 if self.is_ducking else 0.5) - oy)
+        # Vòng hiệu ứng (Khiên / Nam châm / Đôi cánh) CHỈ là hình ảnh, KHÔNG phải hitbox!
+        cx = int(round(hb.centerx - ox))
+        cy = int(round(hb.centery - oy))
         if self.magnet_active:
             mag_pulse = int((self._aura_phase * 10) % 16)
-            pygame.draw.circle(screen, (255, 200, 70), (cx, cy), int(self.width * 0.62) + mag_pulse // 2, 2)
+            pygame.draw.circle(screen, (255, 200, 70), (cx, cy), int(hb.w * 0.85) + mag_pulse // 2, 2)
         if self.double_jump_enabled and self._air_jumps_used == 0:
             wing_bob = int(math.sin(self._aura_phase * 1.4) * 3)
-            pygame.draw.arc(screen, (125, 240, 255), (cx - 38, cy - 22 + wing_bob, 28, 28), 1.6, 4.4, 3)
+            pygame.draw.arc(screen, (125, 240, 255), (cx - int(28 * scale_val), cy - 18 + wing_bob, 28, 28), 1.6, 4.4, 3)
         if self.has_shield:
             pulse = int(math.sin(self._aura_phase) * 3)
-            radius = int(self.width * 0.56) + pulse
+            radius = int(max(hb.w, hb.h) * 0.62) + pulse
             pygame.draw.circle(screen, (80, 225, 255), (cx, cy), radius, 3)
             pygame.draw.circle(screen, (180, 245, 255), (cx, cy), max(4, radius - 5), 1)
         if self.is_ground_pounding:
-            # Vệt năng lượng Đập Đất hướng xuống cực ấn tượng
             pygame.draw.polygon(
                 screen,
                 (255, 208, 72),
-                [(cx, cy + 38), (cx - 24, cy + 12), (cx + 24, cy + 12)],
+                [(cx, cy + int(34 * scale_val)), (cx - 24, cy + 12), (cx + 24, cy + 12)],
                 3,
             )
 
         frame = self._get_current_frame()
         if frame is not None:
-            fx, fy = self._get_frame_draw_pos(frame)
-            fx -= ox
-            fy -= oy
             fw, fh = frame.get_size()
-            giant_mult = 2.05 if self.colossal_mode else 1.0
-            sx_f = self._scale_x * giant_mult
-            sy_f = self._scale_y * giant_mult
+            sx_f = self._scale_x * scale_val
+            sy_f = self._scale_y * scale_val
             if abs(sx_f - 1.0) > 0.02 or abs(sy_f - 1.0) > 0.02:
-                new_w = max(8, int(fw * sx_f))
-                new_h = max(8, int(fh * sy_f))
+                new_w = max(8, int(round(fw * sx_f)))
+                new_h = max(8, int(round(fh * sy_f)))
                 draw_surf = pygame.transform.scale(frame, (new_w, new_h))
-                draw_pos = (fx + (fw - new_w) // 2, fy + fh - new_h)
             else:
                 draw_surf = frame
-                draw_pos = (fx, fy)
+                new_w, new_h = fw, fh
+            # Căn khớp tâm-đáy hình vẽ với tâm-đáy hitbox thực tế ở MỌI scale!
+            draw_pos = (int(round(hb.centerx - new_w * 0.5 - ox)), int(round(hb.bottom - new_h - oy)))
 
-            if self.phantom_mode:
-                ghost = draw_surf.copy()
-                ghost.set_alpha(125)
-                screen.blit(ghost, draw_pos)
+            eff_alpha = 125 if self.phantom_mode else int(max(0, min(255, alpha)))
+            if eff_alpha < 255:
+                temp = draw_surf.copy()
+                temp.set_alpha(eff_alpha)
+                screen.blit(temp, draw_pos)
             else:
                 screen.blit(draw_surf, draw_pos)
         else:
-            rect = self.get_rect().move(-ox, -oy)
+            rect = hb.move(-ox, -oy)
             pygame.draw.rect(screen, self.color, rect, border_radius=6)
             eye_x = rect.right - 10 if self.facing >= 0 else rect.left + 10
             pygame.draw.circle(screen, (255, 255, 255), (eye_x, rect.top + 12), 4)
@@ -1114,10 +1185,8 @@ class Dino:
             if slash_frames:
                 idx = min(self.slash_effect_frame, len(slash_frames) - 1)
                 if self.facing >= 0:
-                    slash_x = int(self.x + self.width - (gs.SWORD_SLASH_WIDTH * 0.35) + gs.SWORD_SLASH_OFFSET_X - ox)
+                    slash_x = int(round(hb.centerx - (gs.SWORD_SLASH_WIDTH * 0.15) + gs.SWORD_SLASH_OFFSET_X - ox))
                 else:
-                    slash_x = int(self.x - (gs.SWORD_SLASH_WIDTH * 0.65) - gs.SWORD_SLASH_OFFSET_X - ox)
-                slash_y = int(self.y + (self.height - gs.SWORD_SLASH_HEIGHT) * 0.5 + gs.SWORD_SLASH_OFFSET_Y - oy)
-                if self.is_ducking:
-                    slash_y += int(self.height * 0.15)
+                    slash_x = int(round(hb.centerx - (gs.SWORD_SLASH_WIDTH * 0.85) - gs.SWORD_SLASH_OFFSET_X - ox))
+                slash_y = int(round(hb.centery - gs.SWORD_SLASH_HEIGHT * 0.5 + gs.SWORD_SLASH_OFFSET_Y - oy))
                 screen.blit(slash_frames[idx], (slash_x, slash_y))

@@ -27,10 +27,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "language": "vi",
     "fullscreen": False,
     "touch_controls": "auto",  # 'auto' | 'on' | 'off'
-    "lane_sync": "same",       # 'same' | 'different'
-    "solo_style": "platformer",  # 'platformer' | 'runner'
     "tutorial_seen": False,
     "dev_unlock_all": False,   # Mở khóa test toàn bộ 60 màn & 6 Boss khi phát triển
+    "screen_shake_enabled": True,
+    "pixel_perfect_scale": False,
+    "server_url": "ws://127.0.0.1:8000/ws",
 }
 
 DEFAULT_PROFILE: dict[str, Any] = {
@@ -44,6 +45,10 @@ DEFAULT_PROFILE: dict[str, Any] = {
     },
     "coins": 0,
     "gems": 15,
+    "player_id": "",
+    "player_name": "SlimePlayer",
+    "avatar_id": "slime_king",
+    "name_change_count": 0,
     "unlocked_skins": ["dino"],
     "maps_played": [],
     "chests_opened": 0,
@@ -267,32 +272,36 @@ class GameSettingsStore:
             self._data["touch_controls"] = val
 
     @property
-    def lane_sync(self) -> str:
-        val = self._data.get("lane_sync", "same")
-        return val if val in ("same", "different") else "same"
-
-    @lane_sync.setter
-    def lane_sync(self, val: str) -> None:
-        if val in ("same", "different"):
-            self._data["lane_sync"] = val
-
-    @property
-    def solo_style(self) -> str:
-        val = self._data.get("solo_style", "platformer")
-        return val if val in ("platformer", "runner") else "platformer"
-
-    @solo_style.setter
-    def solo_style(self, val: str) -> None:
-        if val in ("platformer", "runner"):
-            self._data["solo_style"] = val
-
-    @property
     def tutorial_seen(self) -> bool:
         return bool(self._data.get("tutorial_seen", False))
 
     @tutorial_seen.setter
     def tutorial_seen(self, val: bool) -> None:
         self._data["tutorial_seen"] = bool(val)
+
+    @property
+    def screen_shake_enabled(self) -> bool:
+        return bool(self._data.get("screen_shake_enabled", True))
+
+    @screen_shake_enabled.setter
+    def screen_shake_enabled(self, val: bool) -> None:
+        self._data["screen_shake_enabled"] = bool(val)
+
+    @property
+    def pixel_perfect_scale(self) -> bool:
+        return bool(self._data.get("pixel_perfect_scale", False))
+
+    @pixel_perfect_scale.setter
+    def pixel_perfect_scale(self, val: bool) -> None:
+        self._data["pixel_perfect_scale"] = bool(val)
+
+    @property
+    def server_url(self) -> str:
+        return str(self._data.get("server_url", "ws://127.0.0.1:8000/ws"))
+
+    @server_url.setter
+    def server_url(self, val: str) -> None:
+        self._data["server_url"] = str(val).strip() or "ws://127.0.0.1:8000/ws"
 
     @property
     def dev_unlock_all(self) -> bool:
@@ -421,6 +430,71 @@ class PlayerProfileStore:
         self._data["gems"] = self.gems - amount
         self.save()
         return True
+
+    @property
+    def player_id(self) -> str:
+        pid = str(self._data.get("player_id", "")).strip()
+        if not pid:
+            import uuid
+            pid = f"p_{uuid.uuid4().hex[:12]}"
+            self._data["player_id"] = pid
+            self.save()
+        return pid
+
+    @property
+    def player_name(self) -> str:
+        return str(self._data.get("player_name", "SlimePlayer") or "SlimePlayer")
+
+    @property
+    def avatar_id(self) -> str:
+        return str(self._data.get("avatar_id", "slime_king") or "slime_king")
+
+    @avatar_id.setter
+    def avatar_id(self, val: str) -> None:
+        from config.skins import get_valid_skin_ids
+        if val in get_valid_skin_ids():
+            self._data["avatar_id"] = val
+            self.save()
+
+    @property
+    def name_change_count(self) -> int:
+        return int(self._data.get("name_change_count", 0))
+
+    def sync_from_server_profile(self, payload: dict[str, Any]) -> None:
+        """Apply authoritative server profile response (name, gems, avatar, name_change_count)."""
+        if "name" in payload:
+            self._data["player_name"] = str(payload["name"])
+        if "gems" in payload:
+            self._data["gems"] = max(0, int(payload["gems"]))
+        if "name_change_count" in payload:
+            self._data["name_change_count"] = max(0, int(payload["name_change_count"]))
+        if "avatar_id" in payload:
+            self._data["avatar_id"] = str(payload["avatar_id"])
+        self.save()
+
+    def rename_offline_via_db(self, raw_name: str) -> dict[str, Any]:
+        """Run exact server-authoritative SQLite transaction locally when offline."""
+        from server.db import ProfileDB
+
+        db = ProfileDB(get_user_file("profiles.sqlite3"))
+        try:
+            pid = self.player_id
+            db.ensure_player(pid, default_name=self.player_name, initial_gems=self.gems, avatar_id=self.avatar_id)
+            db.set_gems(pid, self.gems)
+            # Keep local name_change_count authoritative in DB if higher
+            row = db.get_player(pid)
+            if row and row["name_change_count"] < self.name_change_count:
+                with db._lock:
+                    db._conn.execute(
+                        "UPDATE players SET name_change_count = ? WHERE player_id = ?",
+                        (self.name_change_count, pid),
+                    )
+            res = db.rename_player_atomic(pid, raw_name)
+            if res.get("ok"):
+                self.sync_from_server_profile(res)
+            return res
+        finally:
+            db.close()
 
     def unlocked_skins(self) -> list[str]:
         skins = self._data.get("unlocked_skins", ["dino"])

@@ -294,15 +294,12 @@ class TestMarioPlatformerEngine(HeadlessGameTestCase):
         endless.update(PlatformerInput(move_x=1), dt=1 / 60)
         self.assertGreater(endless.room.tilemap.cols, init_cols)
 
-        # 3. Solo Setup screen has solo_style pill toggle (platformer <-> runner)
+        # 3. Solo Setup screen uses unified Platformer mode (no legacy solo_style runner toggle)
         menu = MenuRouter(self.screen)
         menu._set_state(MenuRouter.STATE_SOLO)
         menu._render_active_screen((640, 360))
-        self.assertTrue(any(grp == "solo_style" for _, grp, _ in menu._option_pills))
-        menu._apply_pill_choice("solo_style", "runner")
-        self.assertEqual(get_settings().solo_style, "runner")
-        menu._apply_pill_choice("solo_style", "platformer")
-        self.assertEqual(get_settings().solo_style, "platformer")
+        self.assertFalse(any(grp == "solo_style" for _, grp, _ in menu._option_pills))
+        self.assertTrue(any(grp == "selected_map" for _, grp, _ in menu._option_pills))
 
         # 4. PlatformerTouchOverlay D-Pad 4-way & slide hit-test
         s = get_settings()

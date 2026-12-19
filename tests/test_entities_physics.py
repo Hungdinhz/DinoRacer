@@ -1,4 +1,4 @@
-"""Tests for src/entities: Delta-Time physics, duck clearance, coin chains, and 8 unique skins."""
+"""Tests for src/entities: Delta-Time physics, jump buffer, fast-fall, and 10 unique skins."""
 from __future__ import annotations
 
 import pygame
@@ -61,60 +61,13 @@ class TestEntitiesAndPhysics(HeadlessGameTestCase):
                 break
         self.assertTrue(d2.is_ducking)
 
-    def test_low_bird_ducking_clearance_and_coin_chains(self) -> None:
-        from src.entities.items import Coin
-        from src.entities.obstacle import Bird
-        from src.gameplay.solo_session import SoloGameSession
-
-        gm = SoloGameSession(self.screen, mode="classic")
-        gm.show_tutorial = False
-
-        gm.dino.duck(True)
-        gm.dino.update(dt=1 / 60)
-        bird = Bird(gm.dino.x, 8.0, ground_y=gm.dino.ground_y, silent=True)
-        bird.y = float(gm.dino.ground_y - 106)
-        for frame_idx in range(7):
-            bird.anim_frame = frame_idx
-            for bx in range(gm.dino.x - 40, gm.dino.x + 80, 12):
-                bird.x = float(bx)
-                gm.obstacles = [bird]
-                gm.game_over = False
-                self.assertFalse(
-                    gm.check_collision(),
-                    f"Ducking Dino must NEVER hit low bird at frame={frame_idx}, x={bx}",
-                )
-
-        gm.dino.duck(False)
-        gm.dino.update(dt=1 / 60)
-        bird.x = float(gm.dino.x - 10)
-        gm.obstacles = [bird]
-        gm.game_over = False
-        self.assertTrue(gm.check_collision(), "Standing Dino should collide with low bird")
-
-        # Coin chains (3-5 coins) & SpeedItem multiplier (1.22x)
-        gm.reset()
-        gm.show_tutorial = False
-        gm.last_coin_x = -9999.0
-        gm.obstacles = []
-        gm._spawn_item()
-        coins = [it for it in gm.items if isinstance(it, Coin)]
-        self.assertGreaterEqual(len(coins), 3)
-        self.assertLessEqual(len(coins), 5)
-
-        gm.speed_timer = 0.0
-        gm.update(dt=1 / 60)
-        normal_spd = gm.game_speed
-        gm.speed_timer = 3.0
-        gm.update(dt=1 / 60)
-        self.assertAlmostEqual(gm.game_speed / normal_spd, 1.22, delta=0.03)
-
     def test_unique_skins_passives_and_persistence(self) -> None:
         import config.settings as gs
         from config.skins import SKIN_CATALOG
         from src.core.resources import get_character_sheet
         from src.core.storage import get_profile, get_settings, reset_stores
         from src.entities.items import Shield, SpeedItem
-        from src.gameplay.solo_session import SoloGameSession
+        from src.gameplay.platformer_session import SoloPlatformerSession
 
         self.assertEqual(len(SKIN_CATALOG), 10)
         base_move = get_character_sheet("dino", "move", 6, 80, 80)[0]
@@ -155,7 +108,7 @@ class TestEntitiesAndPhysics(HeadlessGameTestCase):
         self.assertEqual(get_settings().skin_dino, "ghost_knight")
         self.assertEqual(get_settings().selected_map, "cyber")
 
-        gm_gk = SoloGameSession(self.screen, mode="classic", map_id="valley")
+        gm_gk = SoloPlatformerSession(self.screen, mode="classic", map_id="valley")
         self.assertEqual(gm_gk.dino.sword_charges, 1)
         gm_gk.dino.has_shield = True
         gm_gk.dino.trigger_shield_break()
@@ -164,16 +117,24 @@ class TestEntitiesAndPhysics(HeadlessGameTestCase):
         s = get_settings()
         s.skin_dino = "dino2"
         s.save()
-        gm_d2 = SoloGameSession(self.screen, mode="classic", map_id="valley")
+        gm_d2 = SoloPlatformerSession(self.screen, mode="classic", map_id="valley")
         gm_d2.show_tutorial = False
-        gm_d2.items = [SpeedItem(gm_d2.dino.x + 10, 8.0, ground_y=gm_d2.dino.ground_y)]
+        sp = SpeedItem(gm_d2.dino.x + 10, 0.0, ground_y=int(gm_d2.dino.y + gm_d2.dino.height))
+        sp.world_static = True
+        sp.base_y = gm_d2.dino.y + 10
+        sp.y = sp.base_y
+        gm_d2.room.items = [sp]
         gm_d2.check_items()
         self.assertAlmostEqual(gm_d2.speed_timer, gs.SPEED_BUFF_DURATION + 2.0, delta=0.05)
 
         s.skin_dino = "dino3"
         s.save()
-        gm_d3 = SoloGameSession(self.screen, mode="classic", map_id="valley")
+        gm_d3 = SoloPlatformerSession(self.screen, mode="classic", map_id="valley")
         gm_d3.show_tutorial = False
-        gm_d3.items = [Shield(gm_d3.dino.x + 10, 8.0, ground_y=gm_d3.dino.ground_y)]
+        sh = Shield(gm_d3.dino.x + 10, 0.0, ground_y=int(gm_d3.dino.y + gm_d3.dino.height))
+        sh.world_static = True
+        sh.base_y = gm_d3.dino.y + 10
+        sh.y = sh.base_y
+        gm_d3.room.items = [sh]
         gm_d3.check_items()
         self.assertAlmostEqual(gm_d3.shield_timer, gs.SHIELD_BUFF_DURATION + 3.0, delta=0.05)

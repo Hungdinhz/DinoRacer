@@ -51,6 +51,7 @@ from src.entities.items import (
     create_powerup_by_kind,
 )
 from src.entities.level_tiles import BIOME_TILE_PALETTES, TileType, WarpPipe
+from src.entities.particle_pool import ParticlePool
 from src.entities.particles import BrickDebrisParticle, DustParticle, FloatingText, Particle
 from src.entities.projectiles import BossProjectile, HeroProjectile
 from src.gameplay.camera import Camera2D
@@ -159,6 +160,7 @@ class PlatformerSession:
         self.particles: list = []
         self.dust_particles: list[DustParticle] = []
         self.floating_texts: list[FloatingText] = []
+        self.particle_pool = ParticlePool(max_particles=256, max_dust=96, max_debris=64, max_texts=32)
 
         # Trạng thái chui Ống Warp Pipe & trượt Cột Cờ Đích
         self._pipe_anim_phase: str = "none"  # "none" | "entering" | "exiting"
@@ -224,6 +226,9 @@ class PlatformerSession:
         self.shake_timer: float = 0.0
         self.flash_timer: float = 0.0
         self._dust_accum: float = 0.0
+        self._sim_accum: float = 0.0
+        self._sim_tick: int = 0
+        self.debug_hitboxes: bool = False
 
         self.touch.clear_all()
         self.ui.reset_scroll()
@@ -238,17 +243,14 @@ class PlatformerSession:
         count: int = 14,
         speed_scale: float = 1.0,
     ) -> None:
-        for _ in range(count):
-            self.particles.append(Particle(x, y, random.choice(colors), speed_scale=speed_scale))
+        self.particle_pool.emit_burst(x, y, colors, count=count, speed_scale=speed_scale)
 
     def _spawn_brick_debris(self, col: int, row: int) -> None:
         ts = self.room.tilemap.tile_size
         cx = col * ts + ts * 0.5
         cy = row * ts + ts * 0.5
         pal = BIOME_TILE_PALETTES.get(self.map_id, BIOME_TILE_PALETTES["valley"])
-        col_brick = pal["brick"]
-        for vx, vy in ((-175.0, -480.0), (175.0, -480.0), (-110.0, -320.0), (110.0, -320.0)):
-            self.particles.append(BrickDebrisParticle(cx, cy, vx, vy, col_brick))
+        self.particle_pool.emit_brick_debris(cx, cy, pal["brick"])
 
     def _add_score(self, points: int) -> None:
         self.score += int(points)
@@ -294,7 +296,8 @@ class PlatformerSession:
 
     def _handle_bumped_block(self, col: int, row: int) -> None:
         ts = self.room.tilemap.tile_size
-        reward, shattered = self.room.tilemap.bump_block(col, row, strong=self.dino.colossal_mode)
+        is_strong = bool(self.dino.colossal_mode or self.fever.is_active)
+        reward, shattered = self.room.tilemap.bump_block(col, row, strong=is_strong)
         self.blocks_bumped += 1
         bx = col * ts + ts * 0.5
         by = row * ts
@@ -551,12 +554,17 @@ class PlatformerSession:
     def _apply_magnet_pull(self, dt: float) -> None:
         if self.magnet_timer > 0.0:
             radius = gs.MAGNET_RADIUS + float(self.dino.passive.get("magnet_radius_bonus", 0.0)) + self._upg_passive_magnet
+            pull_spd = gs.MAGNET_PULL_SPEED
         elif self._upg_passive_magnet > 0.0:
-            radius = self._upg_passive_magnet + 36.0
+            radius = max(gs.COIN_MICRO_MAGNET_RADIUS, self._upg_passive_magnet + 36.0)
+            pull_spd = gs.MAGNET_PULL_SPEED * 0.6
         else:
-            return
-        cx = self.dino.x + self.dino.width * 0.5
-        cy = self.dino.y + self.dino.height * 0.5
+            # Nam châm thụ động nhỏ (micro-magnet 54px) giúp nhặt xu mượt tay ở mọi trạng thái!
+            radius = gs.COIN_MICRO_MAGNET_RADIUS
+            pull_spd = 260.0
+        hb = self.dino.get_rect()
+        cx = float(hb.centerx)
+        cy = float(hb.centery)
         r2 = radius * radius
         for it in self.room.items:
             if not isinstance(it, Coin):
@@ -566,7 +574,7 @@ class PlatformerSession:
             dist2 = dx * dx + dy * dy
             if 1.0 < dist2 <= r2:
                 dist = dist2**0.5
-                pull = gs.MAGNET_PULL_SPEED * dt
+                pull = pull_spd * dt
                 it.x += (dx / dist) * pull
                 it.base_y += (dy / dist) * pull
                 it.y = it.base_y
@@ -575,8 +583,10 @@ class PlatformerSession:
         dino_rect = self.dino.get_rect()
         passive = self.dino.passive
         dur_mult = self._upg_buff_dur_mult
+        coin_pad = gs.COIN_PICKUP_MARGIN * 2
         for it in list(self.room.items):
-            if not dino_rect.colliderect(it.get_rect()):
+            item_rect = it.get_rect().inflate(coin_pad, coin_pad) if isinstance(it, Coin) else it.get_rect()
+            if not dino_rect.colliderect(item_rect):
                 continue
             mult = 2 if (self.x2_timer > 0.0 or self.fever.is_active) else 1
             ix = it.x + it.width * 0.5
@@ -958,7 +968,8 @@ class PlatformerSession:
         self.fever.update(dt)
 
         self.dino.phantom_mode = self.skill.is_phantom_mode
-        self.dino.colossal_mode = self.skill.is_colossal_mode
+        if self.skill.is_colossal_mode != self.dino.colossal_mode or self.dino.pending_colossal:
+            self.dino.set_colossal_mode(self.skill.is_colossal_mode, self.room.tilemap)
         self.dino.flight_mode = self.skill.is_flight_mode
 
         # Vùng sát thương kỹ năng quét quái + đập gạch nứt!
@@ -1057,6 +1068,7 @@ class PlatformerSession:
         if inp is None:
             inp = PlatformerInput()
 
+        self.particle_pool.update(dt)
         self.particles = [p for p in self.particles if p.update(dt)]
         self.dust_particles = [p for p in self.dust_particles if p.update(dt)]
         self.floating_texts = [ft for ft in self.floating_texts if ft.update(dt)]
@@ -1139,6 +1151,7 @@ class PlatformerSession:
         if self.wind_gust.active_timer > 0.0:
             inp.wind_vx = 180.0 * self.wind_gust.direction
 
+        self._sim_tick += 1
         self.elapsed_time += dt
         self.room.tilemap.update(dt)
 
@@ -1183,15 +1196,14 @@ class PlatformerSession:
             self.double_jumps_used += 1
             self._spawn_burst(self.dino.x + 40, self.dino.y + self.dino.height - 6, [(120, 245, 255), (255, 255, 255)], count=12, speed_scale=0.65)
         if step_ev.landed or step_ev.skidded:
-            for _ in range(4):
-                col = random.choice([self.map_cfg.dust_color, *self.dino.trail_colors])
-                self.dust_particles.append(DustParticle(self.dino.x + 40, self.dino.y + self.dino.height - 4, color=col, vx_dir=-self.dino.facing))
+            col = random.choice([self.map_cfg.dust_color, *self.dino.trail_colors])
+            self.particle_pool.emit_dust(self.dino.x + 40, self.dino.y + self.dino.height - 4, color=col, vx_dir=-self.dino.facing, count=4)
         elif self.dino.is_on_ground and abs(self.dino.vel_x) > 120.0:
             self._dust_accum += dt
             if self._dust_accum >= 0.11:
                 self._dust_accum = 0.0
                 col = random.choice(self.dino.trail_colors) if self.dino.folder != "dino" else self.map_cfg.dust_color
-                self.dust_particles.append(DustParticle(self.dino.x + 40, self.dino.y + self.dino.height - 4, color=col, vx_dir=-self.dino.facing))
+                self.particle_pool.emit_dust(self.dino.x + 40, self.dino.y + self.dino.height - 4, color=col, vx_dir=-self.dino.facing, count=1)
 
         # Ghi nhận quãng đường tiến về trước -> cộng điểm khám phá mượt mà!
         if self.dino.x > self._max_x_reached:
@@ -1285,9 +1297,66 @@ class PlatformerSession:
             return max(0.0, min(1.0, self.dino.x / max(1.0, self.room.goal_flagpole.x)))
         return max(0.0, min(1.0, self.dino.x / max(1.0, float(self.room.tilemap.pixel_width))))
 
+    def _draw_debug_hitboxes(self, cam_offset: tuple[int, int]) -> None:
+        """Chế độ Debug Hitbox (F3): vẽ khung hitbox thật, tile rắn, khối ?, coin, quái & thông số."""
+        if not self.debug_hitboxes:
+            return
+        from src.core.utils import get_cached_font
+
+        ox, oy = cam_offset
+        tm = self.room.tilemap
+        ts = tm.tile_size
+        c0 = max(0, ox // ts - 1)
+        c1 = min(tm.cols - 1, (ox + gs.SCREEN_WIDTH) // ts + 1)
+        r0 = max(0, oy // ts - 1)
+        r1 = min(tm.rows - 1, (oy + gs.SCREEN_HEIGHT) // ts + 1)
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                tt = tm.get_tile(c, r)
+                if tt == TileType.EMPTY:
+                    continue
+                sx, sy = c * ts - ox, r * ts - oy
+                if tt in (TileType.QUESTION, TileType.QUESTION_MULTI, TileType.BRICK):
+                    pygame.draw.rect(self.screen, (255, 225, 60), (sx, sy, ts, ts), 2)
+                elif tt == TileType.ONE_WAY:
+                    pygame.draw.rect(self.screen, (95, 195, 255), (sx, sy, ts, 16), 1)
+                elif tt in (TileType.SPIKES, TileType.LAVA):
+                    pygame.draw.rect(self.screen, (255, 60, 80), (sx, sy, ts, ts), 2)
+                elif tm.is_solid(c, r):
+                    pygame.draw.rect(self.screen, (70, 145, 255), (sx, sy, ts, ts), 1)
+
+        for it in self.room.items:
+            ir = it.get_rect().move(-ox, -oy)
+            if ir.right >= -20 and ir.left <= gs.SCREEN_WIDTH + 20:
+                pygame.draw.rect(self.screen, (255, 235, 70), ir, 1)
+        for en in self.room.enemies:
+            er = en.get_rect().move(-ox, -oy)
+            pygame.draw.rect(self.screen, (255, 75, 90), er, 2)
+        for hz in self.room.hazards:
+            hr = hz.get_rect().move(-ox, -oy)
+            pygame.draw.rect(self.screen, (255, 110, 45), hr, 1)
+
+        dr = self.dino.get_rect()
+        pygame.draw.rect(self.screen, (60, 255, 115), dr.move(-ox, -oy), 2)
+
+        f = get_cached_font("vn", 15, bold=True)
+        lines = [
+            f"DEBUG F3 | tick={self._sim_tick} scale={self.dino.scale:.1f}x",
+            f"hitbox={dr.w}x{dr.h} duck={int(self.dino.is_ducking)} big={int(self.dino.colossal_mode)} pend={int(self.dino.pending_colossal)} fvr={int(self.fever.is_active)}",
+            f"pos=({dr.centerx},{dr.bottom}) vel=({self.dino.vel_x:.0f},{self.dino.vel_y:.0f})",
+        ]
+        bw, bh = 370, 18 * len(lines) + 12
+        bx, by = gs.SCREEN_WIDTH - bw - 10, gs.SCREEN_HEIGHT - bh - 10
+        panel = get_overlay_surface(bw, bh, (10, 14, 24, 200))
+        self.screen.blit(panel, (bx, by))
+        pygame.draw.rect(self.screen, (60, 255, 115), (bx, by, bw, bh), 1, border_radius=6)
+        for i, line in enumerate(lines):
+            self.screen.blit(f.render(line, True, (150, 255, 185)), (bx + 8, by + 6 + i * 18))
+
     def draw(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
-        cam_ox, cam_oy = self.camera.get_offset(self.shake_timer)
-        cam_offset = (cam_ox, cam_oy)
+        eff_shake = self.shake_timer if getattr(get_settings(), "screen_shake_enabled", True) else 0.0
+        cam_ox, cam_oy = self.camera.get_offset(eff_shake)
+        cam_offset = (int(round(cam_ox)), int(round(cam_oy)))
 
         # 1. Nền Parallax chuẩn Camera2D
         self.ui.draw_environment_camera(
@@ -1339,6 +1408,7 @@ class PlatformerSession:
         self.skill.draw_vfx(self.screen, self.dino, cam_offset)
         for proj in self.hero_projectiles:
             proj.draw(self.screen, cam_offset)
+        self.particle_pool.draw(self.screen, cam_offset)
         for p in self.particles:
             p.draw(self.screen, cam_offset)
         for ft in self.floating_texts:
@@ -1410,6 +1480,7 @@ class PlatformerSession:
             ),
         )
         self._draw_extra_hud(mouse_pos=mouse_pos)
+        self._draw_debug_hitboxes(cam_offset)
         self.ui.draw_pause_button(self.screen, mouse_pos=mouse_pos)
         self.ui.draw_milestone_and_toasts(self.screen)
 
@@ -1593,7 +1664,9 @@ class PlatformerSession:
                     continue
 
                 if event.type == pygame.KEYDOWN:
-                    if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+                    if event.key == pygame.K_F3:
+                        self.debug_hitboxes = not self.debug_hitboxes
+                    elif event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
                         jump_pressed = True
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
                         down_pressed = True
@@ -1616,7 +1689,25 @@ class PlatformerSession:
                     self.try_activate_skill()
 
             inp = self._gather_input(jump_pressed, jump_released, down_pressed)
-            self.update(inp=inp, dt=dt)
+            # Fixed-timestep 60Hz accumulator để vật lý deterministic
+            from src.sim.constants import SIM_DT
+            self._sim_accum = min(0.1, self._sim_accum + dt)
+            stepped = False
+            while self._sim_accum + 1e-9 >= SIM_DT:
+                self.update(inp=inp, dt=SIM_DT)
+                # Edge-triggered flags chỉ áp dụng cho tick đầu tiên trong frame
+                inp = PlatformerInput(
+                    move_x=inp.move_x,
+                    move_y=inp.move_y,
+                    jump_pressed=False,
+                    jump_held=inp.jump_held,
+                    jump_released=False,
+                    down_pressed=False,
+                )
+                self._sim_accum = max(0.0, self._sim_accum - SIM_DT)
+                stepped = True
+            if not stepped:
+                self.ui.update(0.0, dt=dt)
             self.draw(mouse_pos=mouse_pos)
             present_frame()
             await asyncio.sleep(0)

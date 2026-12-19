@@ -148,6 +148,7 @@ def draw_top_bar(
     gear_icon: Optional[pygame.Surface],
     font_small: pygame.font.Font,
     font_btn: pygame.font.Font,
+    avatar_btn: Optional[pygame.Rect] = None,
 ) -> None:
     profile = get_profile()
     coin_x = 22 if is_main_state else 178
@@ -158,7 +159,7 @@ def draw_top_bar(
     pygame.draw.rect(screen, (255, 215, 70), (coin_x, bar_y, coin_w, bar_h), 2, border_radius=9)
     coin_icon = get_item_sprite("coin")
     if coin_icon is not None:
-        icon_sm = pygame.transform.smoothscale(coin_icon, (20, 20))
+        icon_sm = pygame.transform.scale(coin_icon, (20, 20))
         screen.blit(icon_sm, (coin_x + 10, bar_y + 8))
     screen.blit(coin_txt, (coin_x + 36, bar_y + (bar_h - coin_txt.get_height()) // 2))
 
@@ -179,6 +180,23 @@ def draw_top_bar(
         pygame.draw.rect(screen, (255, 215, 70) if hov else (175, 190, 225), back_btn, 2, border_radius=10)
         bt = font_small.render(f"< {t('back')}", True, (255, 255, 255))
         screen.blit(bt, bt.get_rect(center=back_btn.center))
+
+    # Nút ảnh đại diện tròn (Slime King mặc định) đặt cạnh nút Info & Cài đặt!
+    if avatar_btn is not None:
+        from src.core.resources import get_avatar_head_surface
+
+        av_hov = avatar_btn.collidepoint(mouse_pos)
+        r = min(avatar_btn.w, avatar_btn.h) // 2
+        pygame.draw.circle(screen, (36, 46, 78) if av_hov else (24, 30, 56), avatar_btn.center, r)
+        head = get_avatar_head_surface(profile.avatar_id, max(24, r * 2 - 4))
+        screen.blit(head, head.get_rect(center=avatar_btn.center))
+        pygame.draw.circle(
+            screen,
+            (255, 220, 75) if av_hov else (110, 225, 200),
+            avatar_btn.center,
+            r,
+            3 if av_hov else 2,
+        )
 
     for rect, icon, fallback_txt in [
         (info_btn, info_icon, "?"),

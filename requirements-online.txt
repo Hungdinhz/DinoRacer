@@ -1,0 +1,6 @@
+# Optional packages for uvicorn/FastAPI WebSocket ASGI deployment.
+# Note: `python -m server.run` already works out-of-the-box with zero extra installs
+# via the built-in pure-Python RFC 6455 asyncio WebSocket transport.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+websockets>=12.0

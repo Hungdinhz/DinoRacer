@@ -21,8 +21,7 @@ if TYPE_CHECKING:
 
 def get_ai_lab_entries() -> list[tuple[str, str]]:
     return [
-        ("neat_training", "NEAT Training"),
-        ("supervised_training", "Supervised Training"),
+        ("ai_lab_ppo_guide", "AI Training Guide"),
     ]
 
 
@@ -35,6 +34,8 @@ def get_settings_rows(router: "MenuRouter") -> list[tuple[str, str]]:
         ("sfx_volume", f"{t('set_sfx_vol')}: {int(round(s.sfx_volume * 100))}%"),
         ("language", f"{t('set_language')}: {t('lang_' + s.language)}"),
         ("touch_controls", f"{t('set_touch')}: {t(s.touch_controls)}"),
+        ("screen_shake_enabled", f"Rung màn hình: {t('on') if s.screen_shake_enabled else t('off')}"),
+        ("pixel_perfect_scale", f"Phóng nguyên Pixel-Art: {t('on') if s.pixel_perfect_scale else t('off')}"),
     ]
     if not is_web():
         rows.append(("fullscreen", f"{t('set_fullscreen')}: {t('on') if router.dm.is_fullscreen else t('off')}"))
@@ -76,6 +77,13 @@ def adjust_setting(router: "MenuRouter", key: str, delta: int) -> None:
         s.save()
     elif key == "fullscreen":
         router.dm.toggle_fullscreen()
+    elif key == "screen_shake_enabled":
+        s.screen_shake_enabled = not s.screen_shake_enabled
+        s.save()
+    elif key == "pixel_perfect_scale":
+        s.pixel_perfect_scale = not s.pixel_perfect_scale
+        s.save()
+        router.dm._recompute_viewport()
     elif key == "dev_unlock_all":
         s.dev_unlock_all = not s.dev_unlock_all
         s.save()
@@ -88,9 +96,9 @@ def draw_settings_screen(router: "MenuRouter") -> None:
 
     rows = get_settings_rows(router)
     router._button_rects = []
-    btn_w, btn_h = 560, 44
-    gap = 9
-    start_y = 122
+    btn_w, btn_h = 560, 40
+    gap = 7
+    start_y = 108
     for idx, (key, label) in enumerate(rows):
         rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * (btn_h + gap), btn_w, btn_h)
         router._button_rects.append(rect)
@@ -112,13 +120,22 @@ def draw_settings_screen(router: "MenuRouter") -> None:
 
 
 def draw_ai_lab_screen(router: "MenuRouter") -> None:
-    title = router.font_sub.render(t("ai_lab_title"), True, (255, 215, 80))
+    title = router.font_sub.render("AI Training Lab (PPO / ONNX)", True, (255, 215, 80))
     router.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 98)))
+    desc_lines = [
+        "Bot AI sử dụng môi trường Gymnasium trực tiếp trên WorldSim 60Hz.",
+        "Huấn luyện: python tools/train_ppo.py  |  Xuất ONNX: python tools/export_onnx.py",
+        "Chi tiết đầy đủ xem tại tài liệu: docs/AI_TRAINING.md",
+    ]
+    for i, dl in enumerate(desc_lines):
+        s_txt = router.font_small.render(dl, True, (215, 228, 250))
+        router.screen.blit(s_txt, s_txt.get_rect(center=(gs.SCREEN_WIDTH // 2, 178 + i * 32)))
+
     entries = get_ai_lab_entries()
     router._button_rects = []
     btn_w, btn_h = 480, 68
-    start_y = 210
-    for idx, (lk, _) in enumerate(entries):
+    start_y = 320
+    for idx, (_, label) in enumerate(entries):
         rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 95, btn_w, btn_h)
         router._button_rects.append(rect)
         draw_animated_button(
@@ -128,6 +145,6 @@ def draw_ai_lab_screen(router: "MenuRouter") -> None:
             router.font_tiny,
             idx,
             rect,
-            t(lk),
+            label,
             idx == router.selected,
         )

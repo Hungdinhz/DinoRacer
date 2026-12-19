@@ -1,29 +1,19 @@
 """
-DinoRacer AI Package.
-
-Runtime inference (`inference.py`) uses 100% pure Python (zero numpy/sklearn/neat/pickle)
-so PyInstaller desktop builds and Pygbag WASM web builds remain lightweight and safe.
-Training modules (`data_collector.py`, `supervised_trainer.py`, `neat_trainer.py`) are used
-only inside the desktop PC AI Lab.
+DinoRacer AI Package (Fair 36-dim Observation + Gymnasium Env + ONNX/Fallback BotAgent).
+Zero heavy top-level imports so desktop/web runtime stays light.
 """
-from __future__ import annotations
-
-from src.ai.inference import (
-    AIOpponent,
-    PureMLPClassifier,
-    PureNeatNetwork,
-    clear_ai_model_cache,
-    extract_ai_features,
-    load_neat_json_network,
-    load_supervised_json_models,
-)
+from src.ai.bot_agent import BOT_NAME_POOL, BotAgent, RuleBasedPlatformerBot
+from src.ai.observation import ACTION_NVEC, OBS_DIM, decode_action, extract_observation
+from src.ai.platformer_env import DinoPlatformerEnv, RewardConfig
 
 __all__ = [
-    "AIOpponent",
-    "PureMLPClassifier",
-    "PureNeatNetwork",
-    "clear_ai_model_cache",
-    "extract_ai_features",
-    "load_neat_json_network",
-    "load_supervised_json_models",
+    "ACTION_NVEC",
+    "BOT_NAME_POOL",
+    "BotAgent",
+    "DinoPlatformerEnv",
+    "OBS_DIM",
+    "RewardConfig",
+    "RuleBasedPlatformerBot",
+    "decode_action",
+    "extract_observation",
 ]

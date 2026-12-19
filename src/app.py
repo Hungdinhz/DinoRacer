@@ -20,7 +20,6 @@ from src.gameplay.platformer_session import (
     run_platformer_endless,
     run_platformer_time_attack,
 )
-from src.gameplay.solo_session import run_classic, run_endless, run_time_attack
 from src.gameplay.story_session import run_boss_rush, run_story_stage
 from src.gameplay.versus_mode import run_pve_mode, run_pvp_mode
 from src.ui.screens.menu_router import MenuRouter
@@ -99,61 +98,53 @@ class AppController:
 
             elif choice == "Classic":
                 play_music("music_gameplay", loop=True, force_restart=True)
-                if get_settings().solo_style == "platformer":
-                    outcome = await run_platformer_classic(screen)
-                else:
-                    outcome = await run_classic(screen)
+                outcome = await run_platformer_classic(screen)
 
             elif choice == "Time Attack":
                 play_music("music_gameplay", loop=True, force_restart=True)
-                if get_settings().solo_style == "platformer":
-                    outcome = await run_platformer_time_attack(screen, difficulty=get_settings().difficulty)
-                else:
-                    outcome = await run_time_attack(screen, difficulty=get_settings().difficulty)
+                outcome = await run_platformer_time_attack(screen, difficulty=get_settings().difficulty)
 
             elif choice == "Endless":
                 play_music("music_gameplay", loop=True, force_restart=True)
-                if get_settings().solo_style == "platformer":
-                    outcome = await run_platformer_endless(screen)
-                else:
-                    outcome = await run_endless(screen)
+                outcome = await run_platformer_endless(screen)
 
             elif choice.startswith("PVE:"):
-                ai_type = choice.split(":", 1)[1]
+                parts = choice.split(":")
+                bot_count = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 2
+                boss_coop = (len(parts) > 2 and parts[2] == "boss")
                 play_music("music_gameplay", loop=True, force_restart=True)
-                outcome = await run_pve_mode(
-                    screen,
-                    ai_type=ai_type,
-                    same_obstacles=(get_settings().lane_sync == "same"),
-                )
+                outcome = await run_pve_mode(screen, bot_count=bot_count, boss_coop=boss_coop)
 
             elif choice == "PVP(VS PLAYER)":
                 play_music("music_gameplay", loop=True, force_restart=True)
-                outcome = await run_pvp_mode(
+                outcome = await run_pvp_mode(screen)
+
+            elif choice.startswith("ONLINE:"):
+                parts = choice.split(":")
+                o_mode = parts[1] if len(parts) > 1 else "pve"
+                o_action = parts[2] if len(parts) > 2 else "quick"
+                s_cfg = get_settings()
+                o_map = "valley" if s_cfg.selected_map == "cycle" else s_cfg.selected_map
+                play_music("music_gameplay", loop=True, force_restart=True)
+                from src.gameplay.versus_mode import run_online_session
+                outcome = await run_online_session(
                     screen,
-                    same_obstacles=(get_settings().lane_sync == "same"),
+                    server_url=s_cfg.server_url,
+                    mode=o_mode,
+                    map_id=o_map,
+                    action=o_action,
                 )
+                if outcome.startswith("error:"):
+                    await _show_brief_status(screen, "Online Multiplayer", outcome.split(":", 1)[1], duration=3.0)
+                    next_menu_state = MenuRouter.STATE_ONLINE_LOBBY
 
-            elif choice == "NEAT Training" and not is_web():
-                stop_music()
-                try:
-                    from src.ai.neat_trainer import get_config_path, run_neat_visual
-
-                    _, _, user_quit = run_neat_visual(screen, get_config_path(), generations=50)
-                    if user_quit:
-                        break
-                except Exception as exc:
-                    await _show_brief_status(screen, "NEAT AI Lab", f"Error: {exc}")
-
-            elif choice == "Supervised Training" and not is_web():
-                stop_music()
-                try:
-                    from src.ai.supervised_trainer import train_supervised
-
-                    _, msg = train_supervised()
-                    await _show_brief_status(screen, "Supervised AI Lab", msg)
-                except Exception as exc:
-                    await _show_brief_status(screen, "Supervised AI Lab", f"Error: {exc}")
+            elif choice == "AI Training Guide" and not is_web():
+                await _show_brief_status(
+                    screen,
+                    "AI Training (PPO / ONNX)",
+                    "Xem docs/AI_TRAINING.md • python tools/train_ppo.py",
+                    duration=3.2,
+                )
 
             if outcome == "quit_app":
                 stop_music()

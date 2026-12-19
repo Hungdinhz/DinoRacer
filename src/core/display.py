@@ -76,7 +76,17 @@ class DisplayManager:
         win_w, win_h = self.window.get_size()
         if win_w <= 0 or win_h <= 0:
             return
-        self.scale = min(win_w / self.virtual_width, win_h / self.virtual_height)
+        raw_scale = min(win_w / self.virtual_width, win_h / self.virtual_height)
+        pixel_perfect = False
+        try:
+            from src.core.storage import get_settings
+            pixel_perfect = bool(get_settings().pixel_perfect_scale)
+        except Exception:
+            pass
+        if pixel_perfect and raw_scale >= 1.0:
+            self.scale = float(max(1, int(raw_scale)))
+        else:
+            self.scale = raw_scale
         self.scaled_w = max(1, int(round(self.virtual_width * self.scale)))
         self.scaled_h = max(1, int(round(self.virtual_height * self.scale)))
         self.offset_x = (win_w - self.scaled_w) // 2
@@ -135,7 +145,8 @@ class DisplayManager:
             self.window.blit(self.canvas, (0, 0))
         else:
             self.window.fill((12, 12, 18))
-            scaled = pygame.transform.smoothscale(self.canvas, (self.scaled_w, self.scaled_h))
+            # Nearest-neighbor scale (pixel-art crispness, zero blur!)
+            scaled = pygame.transform.scale(self.canvas, (self.scaled_w, self.scaled_h))
             self.window.blit(scaled, (self.offset_x, self.offset_y))
         pygame.display.flip()
 

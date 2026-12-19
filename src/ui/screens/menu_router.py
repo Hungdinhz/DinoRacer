@@ -36,6 +36,13 @@ from src.ui.screens.progression_screens import (
     draw_info_screen,
     draw_stats_screen,
 )
+from src.ui.screens.online_lobby import draw_online_lobby_screen
+from src.ui.screens.profile_screen import (
+    close_rename_modal,
+    draw_profile_screen,
+    handle_profile_click,
+    handle_profile_event,
+)
 from src.ui.screens.quests_screen import draw_quests_screen, handle_quests_click
 from src.ui.screens.settings_screen import (
     adjust_setting,
@@ -69,6 +76,8 @@ class MenuRouter:
     STATE_SETTINGS = "settings"
     STATE_INFO = "info"
     STATE_AI_LAB = "ai_lab"
+    STATE_PROFILE = "profile"
+    STATE_ONLINE_LOBBY = "online_lobby"
 
     def __init__(self, screen: pygame.Surface, initial_state: str = STATE_MAIN) -> None:
         self.screen = screen
@@ -83,7 +92,10 @@ class MenuRouter:
 
         self.state = initial_state
         self.selected = 0
-        self.selected_ai_type = "hybrid"
+        self.selected_ai_type = "ppo"
+        self.selected_bot_count = 2
+        self.selected_pve_mode = "race"
+        self.online_mode = "pve"
         self.ach_page = 0
         self.shop_page = 0
         self.campaign_chapter = 0
@@ -105,8 +117,19 @@ class MenuRouter:
 
         self.gear_btn = pygame.Rect(gs.SCREEN_WIDTH - 62, 10, 40, 38)
         self.info_btn = pygame.Rect(gs.SCREEN_WIDTH - 112, 10, 40, 38)
+        self.avatar_btn = pygame.Rect(gs.SCREEN_WIDTH - 162, 10, 38, 38)
         self.gear_icon = load_ui_image("gear.png", (24, 24))
         self.info_icon = load_ui_image("info.png", (24, 24))
+
+        # Profile & Rename modal state
+        self.profile_rename_open = False
+        self.profile_name_input = ""
+        self.profile_error_msg = ""
+        self.profile_ok_msg = ""
+        self._profile_rename_btn = pygame.Rect(0, 0, 0, 0)
+        self._profile_avatar_rects: list[tuple[pygame.Rect, str]] = []
+        self._profile_confirm_rect = pygame.Rect(0, 0, 0, 0)
+        self._profile_cancel_rect = pygame.Rect(0, 0, 0, 0)
 
         self.back_btn = pygame.Rect(22, 10, 146, 36)
         self.ach_prev_btn = pygame.Rect(gs.SCREEN_WIDTH // 2 - 170, gs.SCREEN_HEIGHT - 66, 130, 42)
@@ -119,6 +142,8 @@ class MenuRouter:
         self._option_pills: list[tuple[pygame.Rect, str, str]] = []
 
     def _set_state(self, new_state: str) -> None:
+        if getattr(self, "profile_rename_open", False):
+            close_rename_modal(self)
         self.state = new_state
         self.selected = 0
         self._hover_scales.clear()
@@ -133,15 +158,15 @@ class MenuRouter:
         elif group == "ai_difficulty":
             s.ai_difficulty = value
             s.save()
-        elif group == "lane_sync":
-            s.lane_sync = value
-            s.save()
         elif group == "selected_map":
             s.selected_map = value
             s.save()
-        elif group == "solo_style":
-            s.solo_style = value
-            s.save()
+        elif group == "bot_count":
+            self.selected_bot_count = max(1, min(3, int(value)))
+        elif group == "pve_mode":
+            self.selected_pve_mode = value if value in ("race", "boss") else "race"
+        elif group == "online_mode":
+            self.online_mode = value if value in ("pve", "pvp") else "pve"
         elif group == "ai_type":
             self.selected_ai_type = value
         play_sound("menu_click", volume=0.65)
@@ -192,6 +217,8 @@ class MenuRouter:
                     self._set_state(self.STATE_AI_SELECT)
                 elif act == "pvp":
                     self._set_state(self.STATE_PVP_SETUP)
+                elif act == "online":
+                    self._set_state(self.STATE_ONLINE_LOBBY)
                 elif act == "shop":
                     self._set_state(self.STATE_SHOP)
                 elif act == "achievements":
@@ -209,10 +236,14 @@ class MenuRouter:
                 return entries[self.selected][2]
         elif self.state == self.STATE_AI_SELECT:
             play_sound("menu_click", volume=0.7)
-            return f"PVE:{self.selected_ai_type}"
+            return f"PVE:{self.selected_bot_count}:{self.selected_pve_mode}"
         elif self.state == self.STATE_PVP_SETUP:
             play_sound("menu_click", volume=0.7)
             return "PVP(VS PLAYER)"
+        elif self.state == self.STATE_ONLINE_LOBBY:
+            play_sound("menu_click", volume=0.7)
+            action = "create" if self.selected == 0 else "quick"
+            return f"ONLINE:{self.online_mode}:{action}"
         elif self.state == self.STATE_AI_LAB:
             entries = get_ai_lab_entries()
             if 0 <= self.selected < len(entries):
@@ -258,6 +289,10 @@ class MenuRouter:
             draw_info_screen(self)
         elif self.state == self.STATE_AI_LAB:
             draw_ai_lab_screen(self)
+        elif self.state == self.STATE_PROFILE:
+            draw_profile_screen(self, mouse_pos)
+        elif self.state == self.STATE_ONLINE_LOBBY:
+            draw_online_lobby_screen(self, mouse_pos)
 
     async def run(self) -> str:
         """Chạy vòng lặp menu async và trả về lựa chọn chế độ hoặc 'Quit'."""
@@ -290,6 +325,9 @@ class MenuRouter:
                     continue
                 if event.type == pygame.QUIT:
                     return "Quit"
+
+                if self.state == self.STATE_PROFILE and handle_profile_event(self, event):
+                    continue
 
                 if event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
@@ -380,6 +418,12 @@ class MenuRouter:
                     click_pos = self.dm.finger_to_virtual(event.x, event.y)
 
                 if click_pos is not None:
+                    if self.avatar_btn.collidepoint(click_pos):
+                        play_sound("menu_click", volume=0.7)
+                        self._set_state(
+                            self.STATE_MAIN if self.state == self.STATE_PROFILE else self.STATE_PROFILE
+                        )
+                        continue
                     if self.gear_btn.collidepoint(click_pos):
                         play_sound("menu_click", volume=0.7)
                         self._set_state(
@@ -418,6 +462,10 @@ class MenuRouter:
 
                     if self.state == self.STATE_QUESTS:
                         handle_quests_click(self, click_pos)
+                        continue
+
+                    if self.state == self.STATE_PROFILE:
+                        handle_profile_click(self, click_pos)
                         continue
 
                     if self.state == self.STATE_ACHIEVEMENTS:
@@ -470,6 +518,7 @@ class MenuRouter:
                 gear_icon=self.gear_icon,
                 font_small=self.font_small,
                 font_btn=self.font_btn,
+                avatar_btn=self.avatar_btn,
             )
             draw_status_toast(self.screen, self.font_small, self.status_msg)
 

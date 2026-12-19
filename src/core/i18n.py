@@ -14,6 +14,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "daily_quests_menu": "NHIỆM VỤ & QUÀ",
         "pve_ai": "ĐẤU VỚI AI (PVE)",
         "pvp_local": "2 NGƯỜI CHƠI (PVP)",
+        "online_lobby": "ONLINE MULTIPLAYER",
         "skins_shop": "CỬA HÀNG HERO",
         "achievements": "THÀNH TỰU",
         "stats": "THỐNG KÊ",
@@ -37,18 +38,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # AI select & AI Lab & PVP Setup
         "select_ai_title": "THIẾT LẬP ĐẤU VỚI AI (PVE)",
         "pvp_setup_title": "THIẾT LẬP 2 NGƯỜI CHƠI (PVP)",
-        "ai_opponent_label": "Đối thủ AI",
-        "ai_neat": "NEAT AI",
-        "ai_supervised": "SUPERVISED AI",
-        "ai_hybrid": "HYBRID AI",
-        "lane_sync_label": "Chướng ngại vật 2 làn",
-        "lane_same": "GIỐNG NHAU (CÔNG BẰNG)",
-        "lane_diff": "KHÁC NHAU (NGẪU NHIÊN)",
         "start_match": "BẮT ĐẦU TRẬN ĐẤU",
         "quick_settings": "CÀI ĐẶT NHANH",
         "ai_lab_title": "AI LAB - HUẤN LUYỆN",
-        "neat_training": "Huấn luyện NEAT (Trực quan)",
-        "supervised_training": "Huấn luyện Supervised",
         "ai_lab_pc_only": "Tính năng huấn luyện chỉ hỗ trợ trên bản PC.",
 
         # Settings
@@ -426,9 +418,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "boss_enraged": "CUỒNG NỘ!",
 
         # Mario Platformer Mode & UI
-        "solo_style_label": "Lối chơi",
-        "style_platformer": "PHIÊU LƯU MARIO",
-        "style_runner": "CHẠY TỰ ĐỘNG",
         "touch_left": "←",
         "touch_right": "→",
         "touch_up": "↑",
@@ -457,6 +446,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "daily_quests_menu": "DAILY QUESTS",
         "pve_ai": "VS AI (PVE)",
         "pvp_local": "2 PLAYERS (PVP)",
+        "online_lobby": "ONLINE MULTIPLAYER",
         "skins_shop": "HERO SHOP",
         "achievements": "ACHIEVEMENTS",
         "stats": "STATISTICS",
@@ -480,18 +470,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # AI select & AI Lab & PVP Setup
         "select_ai_title": "PVE MATCH SETUP (VS AI)",
         "pvp_setup_title": "LOCAL PVP MATCH SETUP",
-        "ai_opponent_label": "AI Opponent",
-        "ai_neat": "NEAT AI",
-        "ai_supervised": "SUPERVISED AI",
-        "ai_hybrid": "HYBRID AI",
-        "lane_sync_label": "2-Lane Obstacles",
-        "lane_same": "IDENTICAL (FAIR)",
-        "lane_diff": "RANDOM (DIFFERENT)",
         "start_match": "START MATCH",
         "quick_settings": "QUICK SETTINGS",
         "ai_lab_title": "AI LAB - TRAINING",
-        "neat_training": "NEAT Visual Training",
-        "supervised_training": "Supervised Training",
         "ai_lab_pc_only": "Training tools are available on the PC edition only.",
 
         # Settings
@@ -869,9 +850,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "boss_enraged": "ENRAGED!",
 
         # Mario Platformer Mode & UI
-        "solo_style_label": "Gameplay",
-        "style_platformer": "MARIO PLATFORMER",
-        "style_runner": "AUTO RUNNER",
         "touch_left": "←",
         "touch_right": "→",
         "touch_up": "↑",

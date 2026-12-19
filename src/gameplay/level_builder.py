@@ -108,12 +108,12 @@ CHUNK_LIBRARY: dict[str, list[str]] = {
         "................",
         "................",
         "................",
-        "................",
         "..........o.o...",
         ".........B!B....",
         "................",
         ".....o.o........",
         "...........?....",
+        "................",
         "................",
         "################",
         "################",
@@ -131,8 +131,8 @@ CHUNK_LIBRARY: dict[str, list[str]] = {
         "......B?B!B$B.........",
         "......................",
         ".................===..",
-        "............w.........",
-        ".....?................",
+        ".....?......w.........",
+        "......................",
         ".......w........k.....",
         "######################",
         "######################",
@@ -163,14 +163,14 @@ CHUNK_LIBRARY: dict[str, list[str]] = {
         "......................",
         "......................",
         "......................",
-        "......................",
         "..........S...........",
         ".......o.o.o.o........",
         "......===!====........",
         "......................",
+        "......................",
         ".......BBBBBBBB.......",
-        ".......########.......",
-        ".......########.......",
+        ".......########..===..",
+        "..===..########.......",
         "....o..oooooooo..o.w..",
         "######################",
         "######################",
@@ -431,9 +431,9 @@ CHUNK_LIBRARY: dict[str, list[str]] = {
         "..............",
         "..............",
         "..............",
-        "..............",
-        "..............",
         ".....o.!o.....",
+        "..............",
+        "..............",
         ".....B!B......",
         "..............",
         "..............",
@@ -980,3 +980,212 @@ def append_endless_chunk(room: PlatformerRoom, map_id: str, rng: random.Random) 
         powerup_pool=powerups,
         enemy_density=1.1,
     )
+
+
+def validate_level_reachability(built_level: BuiltLevel) -> tuple[bool, str]:
+    """Kiểm tra tính khả thi (reachability) và khoảng hở của màn chơi cho CẢ dạng nhỏ lẫn dạng Khổng Lồ:
+    1. Mọi khối `?` / `!` / `$` nằm trên nền rắn phải có ít nhất 2 ô (96px) khoảng trống bên dưới để cụng đầu.
+    2. Mọi cột bắt buộc từ spawn -> goal (hoặc biên đấu trường Boss) đều có lối đi thông thoáng
+       (hỗ trợ độ cao nhảy ~4 ô, khoảng vượt ~6 ô, bệ 1 chiều, cầu sập, bệ di chuyển, thang leo)
+       cho chiều cao cúi tối thiểu của dạng LỚN NHẤT (72x68 -> cần >= 2 ô = 96px).
+    """
+    from src.sim.constants import compute_hitbox_size
+
+    _, big_duck_h = compute_hitbox_size(True, True)  # 68px -> needs >= 2 tiles (96px)
+    _, small_duck_h = compute_hitbox_size(False, True)  # 34px -> fits 1 tile (48px)
+
+    rooms_to_check = [built_level.main_room]
+    if built_level.bonus_room is not None:
+        rooms_to_check.append(built_level.bonus_room)
+
+    for room in rooms_to_check:
+        tm = room.tilemap
+        ts = tm.tile_size
+        min_tiles_big = (big_duck_h + ts - 1) // ts      # 2 tiles
+        min_tiles_small = (small_duck_h + ts - 1) // ts  # 1 tile
+
+        # 1. Verify every ? block directly above a solid tile has >= 2 empty tiles beneath it
+        for r in range(tm.rows):
+            for c in range(tm.cols):
+                tt = tm.get_tile(c, r)
+                if tt in (TileType.QUESTION, TileType.QUESTION_MULTI):
+                    # Scan down up to 3 tiles for a solid floor immediately beneath
+                    for depth in range(1, 3):
+                        if r + depth < tm.rows and tm.is_solid(c, r + depth):
+                            return (
+                                False,
+                                f"[{room.name}] Question block at (col={c}, row={r}) has only {depth - 1} empty tile(s) below it (need >= 2).",
+                            )
+
+        # 2. Verify forward reachability across main room columns for BOTH small & big forms
+        if room is not built_level.main_room:
+            continue
+
+        start_col = max(1, int(room.spawn_pos[0] // ts))
+        end_col = (
+            max(start_col, int(room.goal_flagpole.x // ts) - 1)
+            if room.goal_flagpole is not None
+            else (tm.cols - 3)
+        )
+
+        # Build set of columns bridged by moving or crumbling platforms
+        bridged_cols: set[int] = set()
+        for mp in room.moving_platforms:
+            c0 = int(min(mp.start_x, mp.end_x) // ts)
+            c1 = int((max(mp.start_x, mp.end_x) + mp.width) // ts)
+            for bc in range(c0, c1 + 1):
+                bridged_cols.add(bc)
+        for cp in room.crumbling_platforms:
+            c0 = int(cp.origin_x // ts)
+            c1 = int((cp.origin_x + cp.width) // ts)
+            for bc in range(c0, c1 + 1):
+                bridged_cols.add(bc)
+
+        def _col_has_clearance(col: int, min_tiles: int) -> bool:
+            if col in bridged_cols:
+                return True
+            run = 0
+            for rr in range(tm.rows - 1):
+                if not tm.is_solid(col, rr):
+                    run += 1
+                    if run >= min_tiles:
+                        # Either there is a solid/oneway surface below OR it's above a bridgeable chasm
+                        if rr + 1 < tm.rows and (tm.is_solid(col, rr + 1) or tm.get_tile(col, rr + 1) == TileType.ONE_WAY):
+                            return True
+                else:
+                    run = 0
+            # Open sky above any floor or chasm
+            return not all(tm.is_solid(col, rr) for rr in range(2, tm.rows - 3))
+
+        for label, req_tiles in (("small", min_tiles_small), ("big", min_tiles_big)):
+            blocked_span = 0
+            for col in range(start_col, end_col + 1):
+                if _col_has_clearance(col, req_tiles):
+                    blocked_span = 0
+                else:
+                    blocked_span += 1
+                    if blocked_span > 2:
+                        return (
+                            False,
+                            f"[{room.name}] Column {col} lacks {req_tiles}-tile vertical clearance for {label} form.",
+                        )
+
+        # Also check unbridged solid-empty chasms are <= 6 tiles wide
+        gap_span = 0
+        for col in range(start_col, end_col + 1):
+            has_floor = (col in bridged_cols) or any(
+                tm.is_solid(col, rr) or tm.get_tile(col, rr) == TileType.ONE_WAY
+                for rr in range(4, tm.rows)
+            )
+            if has_floor:
+                gap_span = 0
+            else:
+                gap_span += 1
+                if gap_span > 6:
+                    return (
+                        False,
+                        f"[{room.name}] Unbridged chasm ending at col {col} is {gap_span} tiles wide (max 6).",
+                    )
+
+    return True, "ok"
+
+
+def room_to_world_sim(
+    room: PlatformerRoom,
+    mode: str = "pve",
+    seed: int = 42,
+    boss_coop: bool = False,
+):
+    """Chuyển đổi PlatformerRoom sang lõi WorldSim deterministic thuần Python (dùng cho PvE/PvP/Online/AI)."""
+    from src.sim.sim_types import (
+        SimBoss,
+        SimCrumblingPlatform,
+        SimMovingPlatform,
+        SimStarCoin,
+    )
+    from src.sim.world_sim import SimTileMap, WorldSim
+
+    src_tm = room.tilemap
+    sim_tm = SimTileMap(src_tm.cols, src_tm.rows, tile_size=src_tm.tile_size)
+    for r in range(src_tm.rows):
+        for c in range(src_tm.cols):
+            tt = src_tm.get_tile(c, r)
+            if tt == int(TileType.EMPTY):
+                continue
+            blk = src_tm.blocks.get((c, r))
+            if blk is not None:
+                sim_tm.set_tile(c, r, tt, reward=blk.reward, hits=blk.hits_left)
+            else:
+                sim_tm.set_tile(c, r, tt)
+
+    goal_x = room.goal_flagpole.x if room.goal_flagpole is not None else None
+    goal_gy = room.goal_flagpole.ground_y if room.goal_flagpole is not None else float(GROUND_ROW * TS)
+    spawn_cx = room.spawn_pos[0] + gs.DINO_WIDTH * 0.5
+    spawn_bot = room.spawn_pos[1] + gs.DINO_HEIGHT
+
+    sim = WorldSim(
+        sim_tm,
+        seed=seed,
+        mode=("boss_coop" if boss_coop else mode),
+        map_id=room.map_id,
+        spawn_pos=(spawn_cx, spawn_bot),
+        goal_x=goal_x,
+        goal_ground_y=goal_gy,
+        max_time_sec=180.0,
+    )
+
+    for en in room.enemies:
+        sim.add_enemy(en.kind, en.x, en.y, speed=en.speed, facing=en.facing)
+
+    for it in room.items:
+        kind = getattr(it, "item_type", None) or it.__class__.__name__.lower()
+        if "coin" in kind and "x2" not in kind:
+            sim.add_coin(it.x, it.y)
+        else:
+            mapped = kind.replace("item", "")
+            if mapped in ("shield", "sword", "speed", "x2", "magnet", "slowmo", "double_jump", "heart", "energy_orb", "fever_star"):
+                sim.add_item(mapped, it.x, it.y)
+
+    for sc in room.star_coins:
+        sim.star_coins.append(SimStarCoin(sc.index, sc.x, sc.y))
+
+    for mp in room.moving_platforms:
+        import math as _math
+        dist = _math.hypot(mp.end_x - mp.start_x, mp.end_y - mp.start_y)
+        omega = (mp.speed / max(16.0, dist)) * _math.pi
+        sim.moving_platforms.append(
+            SimMovingPlatform(
+                sim.alloc_id(),
+                mp.start_x,
+                mp.start_y,
+                mp.end_x,
+                mp.end_y,
+                width=mp.width,
+                height=mp.height,
+                speed=mp.speed,
+                x=mp.x,
+                y=mp.y,
+                omega=omega,
+            )
+        )
+
+    for cp in room.crumbling_platforms:
+        sim.crumbling_platforms.append(
+            SimCrumblingPlatform(sim.alloc_id(), cp.origin_x, cp.origin_y, x=cp.x, y=cp.y, width=cp.width, height=cp.height)
+        )
+
+    for chp in room.checkpoints:
+        sim.checkpoints.append((chp.x, chp.ground_y, False))
+
+    if boss_coop or room.is_boss_arena:
+        sim.boss = SimBoss(
+            boss_id="mega_golem",
+            x=float((src_tm.cols - 9) * TS),
+            y=float(GROUND_ROW * TS - 136),
+            hp=260,
+            max_hp=260,
+            min_x=float(3 * TS),
+            max_x=float((src_tm.cols - 2) * TS),
+        )
+
+    return sim

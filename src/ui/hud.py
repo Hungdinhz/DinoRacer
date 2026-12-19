@@ -26,7 +26,7 @@ def _get_small_icon(item_key: str, size: Tuple[int, int]) -> Optional[pygame.Sur
     key = (item_key, size)
     if key not in _icon_cache:
         sprite = get_item_sprite(item_key)
-        _icon_cache[key] = pygame.transform.smoothscale(sprite, size) if sprite is not None else None
+        _icon_cache[key] = pygame.transform.scale(sprite, size) if sprite is not None else None
     return _icon_cache[key]
 
 
