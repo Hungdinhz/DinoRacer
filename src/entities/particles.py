@@ -40,20 +40,56 @@ class Particle:
         self.life -= dt
         return self.life > 0.0
 
-    def draw(self, screen: pygame.Surface) -> None:
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
         ratio = max(0.0, self.life / self.max_life)
         r = max(1, int(self.radius * ratio))
-        pygame.draw.circle(screen, self.color, (int(self.x), int(self.y)), r)
+        pygame.draw.circle(screen, self.color, (int(self.x - ox), int(self.y - oy)), r)
+
+
+class BrickDebrisParticle:
+    """Mảnh gạch vỡ văng xoay theo quỹ đạo parabol khi đập vỡ gạch Brick kiểu Mario."""
+    __slots__ = ("x", "y", "vx", "vy", "color", "life", "max_life", "size")
+
+    def __init__(self, x: float, y: float, vx: float, vy: float, color: tuple[int, int, int]) -> None:
+        self.x = float(x)
+        self.y = float(y)
+        self.vx = float(vx)
+        self.vy = float(vy)
+        self.color = color
+        self.max_life = 0.65
+        self.life = self.max_life
+        self.size = 12
+
+    def update(self, dt: float) -> bool:
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.vy += 1450.0 * dt
+        self.life -= dt
+        return self.life > 0.0
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sz = max(4, int(self.size * max(0.3, self.life / self.max_life)))
+        r = pygame.Rect(int(self.x - ox - sz // 2), int(self.y - oy - sz // 2), sz, sz)
+        pygame.draw.rect(screen, self.color, r, border_radius=2)
+        pygame.draw.rect(screen, (20, 14, 24), r, 1, border_radius=2)
 
 
 class DustParticle:
     """Hạt bụi chân / vệt chạy (tô màu theo skin trail hoặc bụi mặt đất của map)."""
     __slots__ = ("x", "y", "vx", "vy", "life", "max_life", "radius", "color")
 
-    def __init__(self, x: float, y: float, color: tuple[int, int, int] = (215, 200, 175)) -> None:
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        color: tuple[int, int, int] = (215, 200, 175),
+        vx_dir: float = -1.0,
+    ) -> None:
         self.x = float(x)
         self.y = float(y)
-        self.vx = random.uniform(-110.0, -30.0)
+        self.vx = random.uniform(30.0, 110.0) * vx_dir
         self.vy = random.uniform(-45.0, -10.0)
         self.max_life = random.uniform(0.18, 0.34)
         self.life = self.max_life
@@ -66,10 +102,11 @@ class DustParticle:
         self.life -= dt
         return self.life > 0.0
 
-    def draw(self, screen: pygame.Surface) -> None:
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
         ratio = max(0.0, self.life / self.max_life)
         r = max(1, int(self.radius * ratio))
-        pygame.draw.circle(screen, self.color, (int(self.x), int(self.y)), r)
+        pygame.draw.circle(screen, self.color, (int(self.x - ox), int(self.y - oy)), r)
 
 
 class FloatingText:
@@ -89,9 +126,10 @@ class FloatingText:
         self.life -= dt
         return self.life > 0.0
 
-    def draw(self, screen: pygame.Surface) -> None:
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
         font = get_cached_font("vn", 20, bold=True)
         sh = font.render(self.text, True, (15, 16, 28))
         surf = font.render(self.text, True, self.color)
-        screen.blit(sh, (int(self.x) + 2, int(self.y) + 2))
-        screen.blit(surf, (int(self.x), int(self.y)))
+        screen.blit(sh, (int(self.x - ox) + 2, int(self.y - oy) + 2))
+        screen.blit(surf, (int(self.x - ox), int(self.y - oy)))

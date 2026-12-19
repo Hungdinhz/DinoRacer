@@ -58,11 +58,21 @@ def load_sprite_sheet_sized(rel_image_path: str, num_frames: int, target_w: int,
     return frames
 
 
-def get_sheet(rel_image_path: str, num_frames: int, target_w: int, target_h: int) -> list[pygame.Surface]:
-    """Lấy danh sách frames từ sprite sheet (có cache)."""
-    key = (rel_image_path, num_frames, target_w, target_h)
+def get_sheet(
+    rel_image_path: str,
+    num_frames: int,
+    target_w: int,
+    target_h: int,
+    flip_x: bool = False,
+) -> list[pygame.Surface]:
+    """Lấy danh sách frames từ sprite sheet (có cache, hỗ trợ lật ngang flip_x không cấp phát lặp)."""
+    key = (rel_image_path, num_frames, target_w, target_h, bool(flip_x))
     if key not in _sheet_cache:
-        _sheet_cache[key] = load_sprite_sheet_sized(rel_image_path, num_frames, target_w, target_h)
+        if flip_x:
+            base = get_sheet(rel_image_path, num_frames, target_w, target_h, flip_x=False)
+            _sheet_cache[key] = [pygame.transform.flip(f, True, False) for f in base]
+        else:
+            _sheet_cache[key] = load_sprite_sheet_sized(rel_image_path, num_frames, target_w, target_h)
     return _sheet_cache[key]
 
 
@@ -72,11 +82,12 @@ def get_character_sheet(
     num_frames: int,
     target_w: int,
     target_h: int,
+    flip_x: bool = False,
 ) -> list[pygame.Surface]:
     """Tải sprite sheet của nhân vật trong assets/images/characters/<skin_id>/<anim>.png (fallback về dino)."""
-    frames = get_sheet(f"characters/{skin_id}/{anim}.png", num_frames, target_w, target_h)
+    frames = get_sheet(f"characters/{skin_id}/{anim}.png", num_frames, target_w, target_h, flip_x=flip_x)
     if not frames and skin_id != "dino":
-        frames = get_sheet(f"characters/dino/{anim}.png", num_frames, target_w, target_h)
+        frames = get_sheet(f"characters/dino/{anim}.png", num_frames, target_w, target_h, flip_x=flip_x)
     return frames
 
 
@@ -103,12 +114,18 @@ def load_ui_image(filename: str, scale=None) -> pygame.Surface | None:
     return load_image(f"ui/{filename}", scale=scale)
 
 
-def get_boss_sheet(boss_id: str, enraged: bool, target_w: int, target_h: int) -> list[pygame.Surface]:
+def get_boss_sheet(
+    boss_id: str,
+    enraged: bool,
+    target_w: int,
+    target_h: int,
+    flip_x: bool = False,
+) -> list[pygame.Surface]:
     """Tải sprite sheet 4 frame của Boss trong assets/images/bosses/<boss_id>/{idle,enraged}.png."""
     state = "enraged" if enraged else "idle"
-    frames = get_sheet(f"bosses/{boss_id}/{state}.png", 4, target_w, target_h)
+    frames = get_sheet(f"bosses/{boss_id}/{state}.png", 4, target_w, target_h, flip_x=flip_x)
     if not frames and enraged:
-        frames = get_sheet(f"bosses/{boss_id}/idle.png", 4, target_w, target_h)
+        frames = get_sheet(f"bosses/{boss_id}/idle.png", 4, target_w, target_h, flip_x=flip_x)
     return frames
 
 
@@ -222,12 +239,27 @@ def get_audio_path(category: str, name: str) -> str | None:
     return None
 
 
+_SFX_FALLBACKS: dict[str, str] = {
+    "stomp": "bounce_pad",
+    "block_bump": "menu_click",
+    "brick_break": "boss_hit",
+    "pipe_warp": "slowmo_start",
+    "checkpoint": "achievement",
+    "flagpole": "victory",
+    "ground_pound": "hit",
+    "wall_jump": "double_jump",
+}
+
+
 def get_sound(name: str) -> pygame.mixer.Sound | None:
     if name not in _sounds:
         if not init_mixer():
             return None
         sound_loaded = None
         full = get_audio_path("sfx", name) or get_audio_path("music", name)
+        if not full and name in _SFX_FALLBACKS:
+            fb = _SFX_FALLBACKS[name]
+            full = get_audio_path("sfx", fb) or get_audio_path("music", fb)
         if full:
             try:
                 sound_loaded = pygame.mixer.Sound(full)

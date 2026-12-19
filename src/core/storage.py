@@ -28,8 +28,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "fullscreen": False,
     "touch_controls": "auto",  # 'auto' | 'on' | 'off'
     "lane_sync": "same",       # 'same' | 'different'
+    "solo_style": "platformer",  # 'platformer' | 'runner'
     "tutorial_seen": False,
-    "dev_unlock_all": False,   # Mở khóa test toàn bộ 18 màn & 6 Boss khi phát triển
+    "dev_unlock_all": False,   # Mở khóa test toàn bộ 60 màn & 6 Boss khi phát triển
 }
 
 DEFAULT_PROFILE: dict[str, Any] = {
@@ -61,6 +62,7 @@ DEFAULT_PROFILE: dict[str, Any] = {
         "version": 0,
         "unlocked_stages": ["1-1"],
         "stars": {},
+        "star_coins": {},
         "bosses_defeated": [],
         "mini_bosses_defeated": 0,
         "story_cleared": False,
@@ -273,6 +275,16 @@ class GameSettingsStore:
     def lane_sync(self, val: str) -> None:
         if val in ("same", "different"):
             self._data["lane_sync"] = val
+
+    @property
+    def solo_style(self) -> str:
+        val = self._data.get("solo_style", "platformer")
+        return val if val in ("platformer", "runner") else "platformer"
+
+    @solo_style.setter
+    def solo_style(self, val: str) -> None:
+        if val in ("platformer", "runner"):
+            self._data["solo_style"] = val
 
     @property
     def tutorial_seen(self) -> bool:
@@ -499,6 +511,13 @@ class PlayerProfileStore:
         camp = self._data.get("campaign", {})
         return list(camp.get("bosses_defeated", []))
 
+    def get_stage_star_coins(self, stage_id: str) -> list[bool]:
+        raw = self._data.get("campaign", {}).get("star_coins", {}).get(stage_id, [False, False, False])
+        out = [bool(x) for x in list(raw)[:3]]
+        while len(out) < 3:
+            out.append(False)
+        return out
+
     def record_story_stage_clear(
         self,
         stage_id: str,
@@ -513,6 +532,7 @@ class PlayerProfileStore:
         near_misses: int = 0,
         fevers: int = 0,
         map_id: str | None = None,
+        star_coins: list[bool] | None = None,
     ) -> tuple[bool, list[dict[str, Any]], bool]:
         """
         Lưu kết quả qua màn Cốt Truyện (60 màn), mở khóa màn kế tiếp, cộng Xu/Kim Cương, mở Cosmic Rex (6-10).
@@ -536,6 +556,15 @@ class PlayerProfileStore:
         prev_stars = int(stars_map.get(stage_id, 0))
         is_first_clear = prev_stars == 0
         stars_map[stage_id] = max(prev_stars, max(1, min(3, int(stars))))
+
+        if star_coins is not None:
+            sc_map = camp.setdefault("star_coins", {})
+            prev_sc = self.get_stage_star_coins(stage_id)
+            merged_sc = [
+                bool(prev_sc[i] or (i < len(star_coins) and star_coins[i]))
+                for i in range(3)
+            ]
+            sc_map[stage_id] = merged_sc
 
         unlocked = camp.setdefault("unlocked_stages", ["1-1"])
         if stage_id not in unlocked:

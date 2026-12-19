@@ -119,7 +119,9 @@ class SkillController:
             self._shots_remaining = 6
             self._sub_timer = 0.0
         elif self.skill_id == "thunder_blink":
-            self._lightning_xs = [dino.x + 170, dino.x + 360, dino.x + 560]
+            d = getattr(dino, "facing", 1)
+            cx = dino.x + dino.width * 0.5
+            self._lightning_xs = [cx + d * 170, cx + d * 360, cx + d * 560]
             self.boss_damage_pending += self.scaled_boss_damage()
         elif self.skill_id == "supernova":
             dino.has_shield = True
@@ -130,7 +132,7 @@ class SkillController:
 
         return True, spawned
 
-    def update(self, dt: float, dino) -> list[HeroProjectile]:
+    def update(self, dt: float, dino, camera_x: float = 0.0) -> list[HeroProjectile]:
         dt = max(0.0, min(dt, gs.MAX_DT))
         spawned: list[HeroProjectile] = []
 
@@ -139,6 +141,8 @@ class SkillController:
             return spawned
 
         self.active_timer = max(0.0, self.active_timer - dt)
+        facing = getattr(dino, "facing", 1)
+        ws = bool(getattr(dino, "platformer_mode", False))
 
         if self.skill_id == "primal_roar":
             self._roar_radius += 1350.0 * dt
@@ -149,18 +153,20 @@ class SkillController:
                 self._sub_timer = 0.20
                 self._shots_remaining -= 1
                 sy = dino.y + 18 + (self._shots_remaining % 3) * 18
+                sx = (dino.x + dino.width + 6) if facing > 0 else (dino.x - 6)
                 per_dmg = max(6, self.scaled_boss_damage() // 6)
                 spawned.append(
                     HeroProjectile(
-                        dino.x + dino.width + 6,
+                        sx,
                         sy,
-                        vx=880.0,
+                        vx=880.0 * facing,
                         vy=(-50.0 if self._shots_remaining % 2 == 0 else 25.0),
                         radius=14,
                         damage=per_dmg,
                         color=(245, 65, 85),
                         kind="shuriken",
                         pierce=False,
+                        world_space=ws,
                     )
                 )
 
@@ -169,30 +175,34 @@ class SkillController:
             if self._sub_timer <= 0.0:
                 self._sub_timer = 0.28
                 self._shots_remaining -= 1
-                mx = 220.0 + (8 - self._shots_remaining) * 118.0
+                mx = camera_x + 180.0 + (8 - self._shots_remaining) * 118.0
                 per_dmg = max(8, self.scaled_boss_damage() // 8)
                 spawned.append(
                     HeroProjectile(
                         mx,
                         -20.0,
-                        vx=180.0,
+                        vx=180.0 * facing,
                         vy=780.0,
                         radius=18,
                         damage=per_dmg,
                         color=(255, 205, 70),
                         kind="supernova_meteor",
                         pierce=True,
+                        world_space=ws,
                     )
                 )
 
         return spawned
 
     def get_damage_zone(self, dino) -> pygame.Rect | None:
-        """Trả về vùng quét phá hủy chướng ngại vật của kỹ năng đang kích hoạt."""
+        """Trả về vùng quét phá hủy chướng ngại vật/quái của kỹ năng đang kích hoạt (theo hướng mặt facing!)."""
         if not self.is_active:
             return None
+        facing = getattr(dino, "facing", 1)
         if self.skill_id == "plasma_beam":
-            return pygame.Rect(int(dino.x + dino.width - 10), int(dino.y - 26), gs.SCREEN_WIDTH, 118)
+            if facing >= 0:
+                return pygame.Rect(int(dino.x + dino.width - 10), int(dino.y - 26), gs.SCREEN_WIDTH, 118)
+            return pygame.Rect(int(dino.x - gs.SCREEN_WIDTH + 10), int(dino.y - 26), gs.SCREEN_WIDTH, 118)
         if self.skill_id == "primal_roar":
             cx, cy = int(dino.x + dino.width * 0.5), int(dino.y + dino.height * 0.5)
             r = int(self._roar_radius)
@@ -200,15 +210,20 @@ class SkillController:
         if self.skill_id in ("inferno_dash", "colossal_slime"):
             return dino.get_rect().inflate(48, 36)
         if self.skill_id == "thunder_blink":
-            return pygame.Rect(int(dino.x), int(dino.ground_y - 260), 620, 260)
+            base_y = int(dino.y + dino.height) if getattr(dino, "platformer_mode", False) else int(dino.ground_y)
+            if facing >= 0:
+                return pygame.Rect(int(dino.x), base_y - 280, 620, 300)
+            return pygame.Rect(int(dino.x + dino.width - 620), base_y - 280, 620, 300)
         return None
 
-    def draw_vfx(self, screen: pygame.Surface, dino) -> None:
-        """Vẽ hiệu ứng hình ảnh toàn màn hình cực kỳ ấn tượng cho từng kỹ năng!"""
+    def draw_vfx(self, screen: pygame.Surface, dino, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        """Vẽ hiệu ứng hình ảnh toàn màn hình cực kỳ ấn tượng (hỗ trợ 2 hướng + Camera2D)."""
         if not self.is_active:
             return
-        cx = int(dino.x + dino.width * 0.5)
-        cy = int(dino.y + dino.height * 0.5)
+        ox, oy = camera_offset
+        facing = getattr(dino, "facing", 1)
+        cx = int(dino.x + dino.width * 0.5 - ox)
+        cy = int(dino.y + dino.height * 0.5 - oy)
 
         if self.skill_id == "primal_roar":
             r = max(12, int(self._roar_radius))
@@ -217,49 +232,52 @@ class SkillController:
                 pygame.draw.circle(screen, (255, 250, 195), (cx, cy), r - 18, 4)
 
         elif self.skill_id == "inferno_dash":
-            # Vòng cầu lửa bao quanh & đuôi lửa dài phía sau
             for k in range(3):
-                pygame.draw.circle(screen, (255, 95 + k * 45, 30), (cx - k * 14, cy), 48 - k * 8, 5)
+                pygame.draw.circle(screen, (255, 95 + k * 45, 30), (cx - facing * k * 14, cy), 48 - k * 8, 5)
             pygame.draw.polygon(
                 screen,
                 (255, 160, 45),
-                [(cx - 25, cy - 30), (cx - 115, cy), (cx - 25, cy + 30)],
+                [(cx - facing * 25, cy - 30), (cx - facing * 115, cy), (cx - facing * 25, cy + 30)],
             )
 
         elif self.skill_id == "absolute_zero":
-            # Khung sương băng toàn màn hình
             pygame.draw.rect(screen, (125, 235, 255), (0, 0, gs.SCREEN_WIDTH, gs.SCREEN_HEIGHT), 10)
             pygame.draw.circle(screen, (175, 245, 255), (cx, cy), 56, 3)
 
         elif self.skill_id == "plasma_beam":
-            # Chùm tia Laser Plasma khổng lồ xuyên ngang màn hình!
-            bx = int(dino.x + dino.width - 6)
-            by = int(dino.y + 18)
+            by = int(dino.y + 18 - oy)
             pulse = int(math.sin(self.active_timer * 40.0) * 6)
-            pygame.draw.rect(screen, (55, 225, 255), (bx, by - 28 - pulse // 2, gs.SCREEN_WIDTH, 76 + pulse))
-            pygame.draw.rect(screen, (230, 252, 255), (bx, by - 10, gs.SCREEN_WIDTH, 34))
-            pygame.draw.circle(screen, (255, 255, 255), (bx + 10, by + 8), 32)
+            if facing >= 0:
+                bx = int(dino.x + dino.width - 6 - ox)
+                pygame.draw.rect(screen, (55, 225, 255), (bx, by - 28 - pulse // 2, gs.SCREEN_WIDTH, 76 + pulse))
+                pygame.draw.rect(screen, (230, 252, 255), (bx, by - 10, gs.SCREEN_WIDTH, 34))
+                pygame.draw.circle(screen, (255, 255, 255), (bx + 10, by + 8), 32)
+            else:
+                bx = int(dino.x + 6 - ox)
+                pygame.draw.rect(screen, (55, 225, 255), (bx - gs.SCREEN_WIDTH, by - 28 - pulse // 2, gs.SCREEN_WIDTH, 76 + pulse))
+                pygame.draw.rect(screen, (230, 252, 255), (bx - gs.SCREEN_WIDTH, by - 10, gs.SCREEN_WIDTH, 34))
+                pygame.draw.circle(screen, (255, 255, 255), (bx - 10, by + 8), 32)
 
         elif self.skill_id == "cosmic_flight":
-            # Luồng phản lực sao & vòng quỹ đạo
             pygame.draw.circle(screen, (255, 210, 95), (cx, cy), 52, 3)
             pygame.draw.ellipse(screen, (185, 130, 255), (cx - 64, cy - 18, 128, 36), 3)
 
         elif self.skill_id == "phantom_phase":
             pygame.draw.circle(screen, (190, 115, 255), (cx, cy), 48, 3)
-            pygame.draw.circle(screen, (115, 240, 230), (cx - 16, cy), 38, 2)
+            pygame.draw.circle(screen, (115, 240, 230), (cx - facing * 16, cy), 38, 2)
 
         elif self.skill_id == "colossal_slime":
-            # Vòng hào quang Vua Khổng Lồ
             pygame.draw.circle(screen, (75, 245, 175), (cx, cy - 22), 78, 5)
             pygame.draw.circle(screen, (255, 220, 75), (cx, cy - 22), 68, 2)
 
         elif self.skill_id == "thunder_blink":
-            for lx in self._lightning_xs:
-                pts = [(int(lx), 0)]
-                for step_y in range(80, dino.ground_y, 75):
+            gy = int((dino.y + dino.height) - oy) if getattr(dino, "platformer_mode", False) else int(dino.ground_y - oy)
+            for lx_world in self._lightning_xs:
+                lx = int(lx_world - ox)
+                pts = [(lx, 0)]
+                for step_y in range(80, max(120, gy), 75):
                     pts.append((int(lx + random.randint(-18, 18)), step_y))
-                pts.append((int(lx), dino.ground_y))
+                pts.append((lx, max(120, gy)))
                 pygame.draw.lines(screen, (255, 238, 90), False, pts, 5)
                 pygame.draw.lines(screen, (255, 255, 255), False, pts, 2)
 

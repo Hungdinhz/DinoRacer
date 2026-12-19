@@ -169,10 +169,14 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
 
         # 1. CounterOrb spawns homing shot that damages Boss
         start_hp = sess.boss.hp
-        sess.items = [CounterOrbItem(sess.dino.x + 8, 8.0)]
+        orb = CounterOrbItem(sess.dino.x + 8, 0.0, ground_y=int(sess.dino.y + sess.dino.height + 24), y_offset=0.0)
+        orb.world_static = True
+        orb.base_y = sess.dino.y + 12.0
+        orb.y = orb.base_y
+        sess.items = [orb]
         sess.check_items()
         self.assertEqual(len(sess.hero_projectiles), 1)
-        for _ in range(90):
+        for _ in range(140):
             sess.update(dt=1 / 60)
             if sess.boss.hp < start_hp:
                 break
@@ -184,6 +188,7 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
             sess.dino.y + 16,
             vx=-300.0,
             parriable=True,
+            world_space=True,
         )
         sess.boss_projectiles = [bp]
         sess.dino.sword_charges = 2
@@ -416,21 +421,24 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
             fh.update(1 / 60)
         self.assertGreaterEqual(fh.x, 500.0, f"FallingHazard landed too close to Dino: x={fh.x}")
 
-        # 2. Story non-boss stage requires reaching target score -> spawns FinishLineGate -> crossing wins!
+        # 2. Story Mario Platformer non-boss stage has GoalFlagpole -> grabbing & sliding wins!
         sess = StoryGameSession(self.screen, stage_id="1-1")
         while sess.dialogue_phase != "none":
             sess.advance_dialogue()
-        self.assertIsNone(sess.finish_gate)
-        sess.score = sess.stage.target_value
-        sess.update(dt=1 / 60)
         self.assertIsNotNone(sess.finish_gate)
+        self.assertFalse(sess.finish_gate.reached)
         self.assertFalse(sess.game_won)
-        # Scroll gate until Dino crosses it
-        for _ in range(300):
+        # Move Dino onto Goal Flagpole top section!
+        flag = sess.finish_gate
+        sess.dino.x = flag.x - sess.dino.width * 0.5
+        sess.dino.y = flag.ground_y - flag.height + 24.0
+        for _ in range(120):
             sess.dino.invuln_timer = 1.0
             sess.update(dt=1 / 60)
             if sess.game_won:
                 break
-        self.assertTrue(sess.finish_gate.crossed)
+        self.assertTrue(flag.reached)
+        self.assertTrue(flag.crossed)
+        self.assertGreater(flag.bonus_ratio, 0.75)
         self.assertTrue(sess.game_won)
         sess.draw(mouse_pos=(640, 360))

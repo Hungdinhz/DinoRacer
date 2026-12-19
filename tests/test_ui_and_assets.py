@@ -218,6 +218,14 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
             "boss_hit",
             "boss_defeat",
             "bounce_pad",
+            "stomp",
+            "block_bump",
+            "brick_break",
+            "pipe_warp",
+            "checkpoint",
+            "flagpole",
+            "ground_pound",
+            "wall_jump",
         ):
             self.assertTrue(
                 get_resource_path("assets", "audio", "sfx", f"{sfx}.wav").exists(),

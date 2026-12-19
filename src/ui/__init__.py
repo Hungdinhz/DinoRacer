@@ -83,6 +83,22 @@ class UILayer:
     ) -> None:
         self.world.draw_environment(screen, bg_index=bg_index, shake_offset=shake_offset, map_id=map_id)
 
+    def draw_environment_camera(
+        self,
+        screen: pygame.Surface,
+        camera_x: float = 0.0,
+        camera_y: float = 0.0,
+        map_id: str = "valley",
+        is_underground: bool = False,
+    ) -> None:
+        self.world.draw_environment_camera(
+            screen,
+            camera_x=camera_x,
+            camera_y=camera_y,
+            map_id=map_id,
+            is_underground=is_underground,
+        )
+
     def draw_score(
         self,
         screen: pygame.Surface,
@@ -174,6 +190,30 @@ class UILayer:
             boss_max_hp=boss_max_hp,
             boss_enraged=boss_enraged,
             bar_color=bar_color,
+        )
+
+    def draw_platformer_hud(
+        self,
+        screen: pygame.Surface,
+        hp: int = 3,
+        max_hp: int = 3,
+        star_coins: Optional[list[bool]] = None,
+        show_hearts: bool = False,
+        show_star_coins: bool = True,
+        stomp_combo: int = 0,
+        checkpoint_reached: bool = False,
+        is_autoscroll: bool = False,
+    ) -> None:
+        self.hud.draw_platformer_hud(
+            screen,
+            hp=hp,
+            max_hp=max_hp,
+            star_coins=star_coins,
+            show_hearts=show_hearts,
+            show_star_coins=show_star_coins,
+            stomp_combo=stomp_combo,
+            checkpoint_reached=checkpoint_reached,
+            is_autoscroll=is_autoscroll,
         )
 
     def draw_pause_button(

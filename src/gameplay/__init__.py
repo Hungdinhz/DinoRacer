@@ -14,6 +14,13 @@ from src.gameplay.achievements import (
     reset_achievements_cache,
 )
 from src.gameplay.lane import GROUND_Y_LANE, LANE_HEIGHT, LOGIC_Y, LaneGame
+from src.gameplay.platformer_session import (
+    PlatformerSession,
+    SoloPlatformerSession,
+    run_platformer_classic,
+    run_platformer_endless,
+    run_platformer_time_attack,
+)
 from src.gameplay.solo_session import (
     SoloGameSession,
     run_classic,

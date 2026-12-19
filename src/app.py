@@ -15,6 +15,11 @@ from src.core.paths import is_web
 from src.core.resources import clear_resource_cache, load_ui_image, play_music, stop_music
 from src.core.storage import get_settings
 from src.core.utils import get_cached_font
+from src.gameplay.platformer_session import (
+    run_platformer_classic,
+    run_platformer_endless,
+    run_platformer_time_attack,
+)
 from src.gameplay.solo_session import run_classic, run_endless, run_time_attack
 from src.gameplay.story_session import run_boss_rush, run_story_stage
 from src.gameplay.versus_mode import run_pve_mode, run_pvp_mode
@@ -94,15 +99,24 @@ class AppController:
 
             elif choice == "Classic":
                 play_music("music_gameplay", loop=True, force_restart=True)
-                outcome = await run_classic(screen)
+                if get_settings().solo_style == "platformer":
+                    outcome = await run_platformer_classic(screen)
+                else:
+                    outcome = await run_classic(screen)
 
             elif choice == "Time Attack":
                 play_music("music_gameplay", loop=True, force_restart=True)
-                outcome = await run_time_attack(screen, difficulty=get_settings().difficulty)
+                if get_settings().solo_style == "platformer":
+                    outcome = await run_platformer_time_attack(screen, difficulty=get_settings().difficulty)
+                else:
+                    outcome = await run_time_attack(screen, difficulty=get_settings().difficulty)
 
             elif choice == "Endless":
                 play_music("music_gameplay", loop=True, force_restart=True)
-                outcome = await run_endless(screen)
+                if get_settings().solo_style == "platformer":
+                    outcome = await run_platformer_endless(screen)
+                else:
+                    outcome = await run_endless(screen)
 
             elif choice.startswith("PVE:"):
                 ai_type = choice.split(":", 1)[1]

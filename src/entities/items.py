@@ -14,37 +14,70 @@ from src.core.utils import get_cached_font
 
 
 class Item:
-    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> None:
+    def __init__(
+        self,
+        x: float,
+        speed: float,
+        ground_y: int = gs.GROUND_Y,
+        world_static: bool = False,
+    ) -> None:
         self.x: float = float(x)
         self.y: float = 0.0
         self.base_y: float = 0.0
         self.ground_y: int = ground_y
         self.speed: float = float(speed)
+        self.world_static: bool = bool(world_static)
+        self.pop_vy: float = 0.0
+        self.pop_target_y: float | None = None
         self.width: int = 0
         self.height: int = 0
         self.bonus_points: int = 0
         self.is_collected: bool = False
         self._bob_phase: float = (x * 0.02) % (2.0 * math.pi)
 
+    def start_pop_out(self, target_y: float) -> None:
+        """Hiệu ứng vật phẩm trồi nảy lên từ khối gạch ? kiểu Mario."""
+        self.world_static = True
+        self.pop_target_y = float(target_y)
+        self.pop_vy = -260.0
+
     def update(self, dt: float = 1.0 / 60.0) -> None:
         dt = max(0.0, min(dt, gs.MAX_DT))
-        self.x -= self.speed * (dt * gs.REF_FPS)
+        if not self.world_static:
+            self.x -= self.speed * (dt * gs.REF_FPS)
+        if self.pop_target_y is not None:
+            self.base_y += self.pop_vy * dt
+            if self.base_y <= self.pop_target_y:
+                self.base_y = self.pop_target_y
+                self.pop_target_y = None
+                self.pop_vy = 0.0
+            self.y = self.base_y
+            return
         self._bob_phase += dt * 4.5
         self.y = self.base_y + math.sin(self._bob_phase) * 4.0
 
-    def draw(self, screen: pygame.Surface) -> None:
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
         raise NotImplementedError
 
     def get_rect(self) -> pygame.Rect:
         return pygame.Rect(int(self.x), int(self.y), self.width, self.height)
 
     def is_off_screen(self) -> bool:
+        if self.world_static:
+            return False
         return (self.x + self.width) < -10
 
 
 class Coin(Item):
-    def __init__(self, x: float, speed: float, ground_y: int = gs.GROUND_Y, y_offset: float = 0.0) -> None:
-        super().__init__(x, speed, ground_y=ground_y)
+    def __init__(
+        self,
+        x: float,
+        speed: float,
+        ground_y: int = gs.GROUND_Y,
+        y_offset: float = 0.0,
+        world_static: bool = False,
+    ) -> None:
+        super().__init__(x, speed, ground_y=ground_y, world_static=world_static)
         self.width = gs.COIN_WIDTH
         self.height = gs.COIN_HEIGHT
         self.base_y = float(ground_y - self.height - 22 - y_offset)
@@ -60,11 +93,15 @@ class Coin(Item):
         if self.frames:
             self.current_frame = (self.current_frame + max(0.0, min(dt, gs.MAX_DT)) * self.animation_fps) % len(self.frames)
 
-    def draw(self, screen: pygame.Surface) -> None:
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(self.x - ox), int(self.y - oy)
+        if sx + self.width < -20 or sx > gs.SCREEN_WIDTH + 20:
+            return
         if self.frames:
-            screen.blit(self.frames[int(self.current_frame)], (int(self.x), int(self.y)))
+            screen.blit(self.frames[int(self.current_frame)], (sx, sy))
         else:
-            center = (int(self.x + self.width // 2), int(self.y + self.height // 2))
+            center = (sx + self.width // 2, sy + self.height // 2)
             pygame.draw.circle(screen, (255, 215, 0), center, self.width // 2)
             text = self._font.render("$", True, (150, 95, 10))
             screen.blit(text, text.get_rect(center=center))
@@ -76,8 +113,17 @@ class _SimplePowerup(Item):
     _fallback_label: str = "?"
     _fallback_text_color: tuple[int, int, int] = (255, 255, 255)
 
-    def __init__(self, x: float, speed: float, width: int, height: int, y_pad: int, ground_y: int = gs.GROUND_Y) -> None:
-        super().__init__(x, speed, ground_y=ground_y)
+    def __init__(
+        self,
+        x: float,
+        speed: float,
+        width: int,
+        height: int,
+        y_pad: int,
+        ground_y: int = gs.GROUND_Y,
+        world_static: bool = False,
+    ) -> None:
+        super().__init__(x, speed, ground_y=ground_y, world_static=world_static)
         self.width = width
         self.height = height
         self.base_y = float(ground_y - self.height - y_pad)
@@ -85,12 +131,16 @@ class _SimplePowerup(Item):
         self.bonus_points = 5
         self._font = get_cached_font("vn", 20, bold=True)
 
-    def draw(self, screen: pygame.Surface) -> None:
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(self.x - ox), int(self.y - oy)
+        if sx + self.width < -20 or sx > gs.SCREEN_WIDTH + 20:
+            return
         sprite = get_item_sprite(self._sprite_key)
         if sprite is not None:
-            screen.blit(sprite, (int(self.x), int(self.y)))
+            screen.blit(sprite, (sx, sy))
         else:
-            center = (int(self.x + self.width // 2), int(self.y + self.height // 2))
+            center = (sx + self.width // 2, sy + self.height // 2)
             pygame.draw.circle(screen, self._fallback_color, center, self.width // 2)
             text = self._font.render(self._fallback_label, True, self._fallback_text_color)
             screen.blit(text, text.get_rect(center=center))
@@ -183,19 +233,23 @@ class MysteryChestItem(Item):
         if self.frames:
             self.current_frame = (self.current_frame + max(0.0, min(dt, gs.MAX_DT)) * 4.5) % len(self.frames)
 
-    def draw(self, screen: pygame.Surface) -> None:
-        cx = int(self.x + self.width * 0.5)
-        cy = int(self.y + self.height * 0.5)
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(self.x - ox), int(self.y - oy)
+        if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
+            return
+        cx = int(sx + self.width * 0.5)
+        cy = int(sy + self.height * 0.5)
         pulse = int(math.sin(self._bob_phase * 1.4) * 3)
         pygame.draw.circle(screen, (255, 215, 75), (cx, cy), self.width // 2 + 5 + pulse, 2)
         if self.frames:
-            screen.blit(self.frames[int(self.current_frame)], (int(self.x), int(self.y)))
+            screen.blit(self.frames[int(self.current_frame)], (sx, sy))
         else:
             sprite = get_item_sprite("chest")
             if sprite is not None:
-                screen.blit(sprite, (int(self.x), int(self.y)))
+                screen.blit(sprite, (sx, sy))
             else:
-                pygame.draw.rect(screen, (210, 145, 40), self.get_rect(), border_radius=8)
+                pygame.draw.rect(screen, (210, 145, 40), pygame.Rect(sx, sy, self.width, self.height), border_radius=8)
                 text = self._font.render("?", True, (255, 245, 190))
                 screen.blit(text, text.get_rect(center=(cx, cy)))
 
@@ -244,15 +298,19 @@ class CounterOrbItem(Item):
         self.y = self.base_y
         self.bonus_points = 10
 
-    def draw(self, screen: pygame.Surface) -> None:
-        cx, cy = int(self.x + self.width * 0.5), int(self.y + self.height * 0.5)
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(self.x - ox), int(self.y - oy)
+        if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
+            return
+        cx, cy = int(sx + self.width * 0.5), int(sy + self.height * 0.5)
         pulse = int(math.sin(self._bob_phase * 2.0) * 3)
         r = self.width // 2 + 5 + pulse
         pts = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
         pygame.draw.polygon(screen, (255, 195, 58), pts, 2)
         sp = get_item_sprite("energy_orb")
         if sp is not None:
-            screen.blit(sp, (int(self.x), int(self.y)))
+            screen.blit(sp, (sx, sy))
         else:
             pygame.draw.polygon(screen, (255, 195, 65), pts)
 
@@ -286,6 +344,14 @@ def choose_weighted_powerup(rng=None) -> str:
     return keys[0]
 
 
-def create_powerup_by_kind(kind: str, x: float, speed: float, ground_y: int = gs.GROUND_Y) -> Item:
+def create_powerup_by_kind(
+    kind: str,
+    x: float,
+    speed: float,
+    ground_y: int = gs.GROUND_Y,
+    world_static: bool = False,
+) -> Item:
     cls = POWERUP_CLASS_MAP.get(kind, Shield)
-    return cls(x, speed, ground_y=ground_y)
+    it = cls(x, speed, ground_y=ground_y)
+    it.world_static = bool(world_static)
+    return it

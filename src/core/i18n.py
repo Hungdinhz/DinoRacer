@@ -76,7 +76,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # Info / Tutorial
         "info_title": "HƯỚNG DẪN & 12 VẬT PHẨM",
-        "info_controls": "ĐIỀU KHIỂN: Space/W = Nhảy | S/↓ = Cúi | Q/E/Shift = Kỹ Năng | T = Kiếm/Phản Đòn | P = Dừng",
+        "info_controls": "ĐIỀU KHIỂN: A/D/←/→ Chạy | Space/W/↑ Nhảy & Leo | S/↓ Cúi/Ống/Đập đất | T Kiếm | Q/E/Shift Skill",
+        "info_platformer_tips": "MARIO ACTION: Dẫm đầu quái • Đá mai rùa • Húc gạch ? • Bật tường • Giữ ↓+Space tụt bệ • Chui Ống bí mật!",
         "info_pvp": "PVP 2 NGƯỜI: P1 (Space/↓/T)  —  P2 (W/S/F)",
         "item_coin_desc": "Xu Vàng: +2 điểm, +1 Xu & nạp năng lượng Skill + FEVER.",
         "item_shield_desc": "Khiên Bảo Vệ (15s): Chặn 1 đòn va chạm + 1s bất tử.",
@@ -423,6 +424,29 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "skill_ready_tag": "SẴN SÀNG!",
         "fever_active_tag": "FEVER ĐANG CHÁY!",
         "boss_enraged": "CUỒNG NỘ!",
+
+        # Mario Platformer Mode & UI
+        "solo_style_label": "Lối chơi",
+        "style_platformer": "PHIÊU LƯU MARIO",
+        "style_runner": "CHẠY TỰ ĐỘNG",
+        "touch_left": "←",
+        "touch_right": "→",
+        "touch_up": "↑",
+        "touch_down": "↓",
+        "float_stomp": "DẪM ĐẦU!",
+        "float_shell_combo": "ĐÁ MAI COMBO!",
+        "float_checkpoint": "CHECKPOINT!",
+        "float_secret_room": "PHÒNG BÍ MẬT!",
+        "float_star_coin": "XU NGÔI SAO!",
+        "float_top_flag": "ĐỈNH CỘT CỜ +100%!",
+        "float_ground_pound": "ĐẬP ĐẤT!",
+        "float_boss_stomp": "DẪM BOSS!",
+        "prompt_pipe_down": "[↓] VÀO ỐNG",
+        "prompt_pipe_up": "[↓/↑] RA NGOÀI",
+        "hud_star_coins": "SAO XU",
+        "hud_stomp_chain": "CHUỖI DẪM",
+        "hud_boss_stomp_hint": "DẪM ĐẦU BOSS!",
+        "hud_autoscroll": "RƯỢT ĐUỔI!",
     },
     "en": {
         # App & Main Menu
@@ -495,7 +519,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # Info / Tutorial
         "info_title": "HOW TO PLAY & 12 ITEMS",
-        "info_controls": "CONTROLS: Space/W = Jump | S/↓ = Duck | Q/E/Shift = Active Skill | T = Sword/Parry | P = Pause",
+        "info_controls": "CONTROLS: A/D/←/→ Move | Space/W/↑ Jump & Climb | S/↓ Duck/Pipe/Pound | T Sword | Q/E/Shift Skill",
+        "info_platformer_tips": "MARIO ACTION: Stomp foes • Kick shells • Hit ? blocks • Wall-Jump • ↓+Space drop ledge • Enter Warp Pipes!",
         "info_pvp": "LOCAL PVP: P1 (Space/↓/T)  —  P2 (W/S/F)",
         "item_coin_desc": "Gold Coin: +2 Score, +1 Coin & charges Active Skill + FEVER.",
         "item_shield_desc": "Shield (15s): Absorbs 1 hit + 1s invulnerability.",
@@ -842,6 +867,29 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "skill_ready_tag": "READY!",
         "fever_active_tag": "FEVER OVERDRIVE!",
         "boss_enraged": "ENRAGED!",
+
+        # Mario Platformer Mode & UI
+        "solo_style_label": "Gameplay",
+        "style_platformer": "MARIO PLATFORMER",
+        "style_runner": "AUTO RUNNER",
+        "touch_left": "←",
+        "touch_right": "→",
+        "touch_up": "↑",
+        "touch_down": "↓",
+        "float_stomp": "STOMP!",
+        "float_shell_combo": "SHELL COMBO!",
+        "float_checkpoint": "CHECKPOINT!",
+        "float_secret_room": "SECRET ROOM!",
+        "float_star_coin": "STAR COIN!",
+        "float_top_flag": "TOP OF POLE +100%!",
+        "float_ground_pound": "GROUND POUND!",
+        "float_boss_stomp": "BOSS STOMP!",
+        "prompt_pipe_down": "[↓] ENTER PIPE",
+        "prompt_pipe_up": "[↓/↑] EXIT PIPE",
+        "hud_star_coins": "STAR COINS",
+        "hud_stomp_chain": "STOMP CHAIN",
+        "hud_boss_stomp_hint": "STOMP BOSS NOW!",
+        "hud_autoscroll": "AUTO-SCROLL!",
     },
 }
 

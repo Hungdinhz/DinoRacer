@@ -39,6 +39,12 @@ class StageModifiers:
     is_mini_boss: bool = False         # True cho Mini-Boss giữa chương (X-5)
     boss_hp_scale: float = 1.0         # 0.56 cho Mini-Boss X-5, 1.0 cho Boss X-10
     boss_single_phase: bool = False    # Mini-Boss 1 phase nhanh gọn
+    # Tham số thiết kế màn chơi Mario 2D Action-Platformer
+    course_chunks: int = 5             # Số phân đoạn chunk thiết kế thủ công trong màn
+    has_secret_pipe: bool = True       # Có ống Warp Pipe dẫn vào phòng thưởng bí mật
+    auto_scroll_speed: float = 0.0     # > 0 cho màn rượt đuổi auto-scroll (turbo_run)
+    vertical_focus: bool = False       # Ưu tiên leo tháp, thang & bật tường (sky_raid)
+    enemy_density: float = 1.0         # Hệ số mật độ quái tuần tra / bay / mai rùa
 
 
 @dataclass(frozen=True)
@@ -236,6 +242,11 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 obj_type = "score"
                 target = 140 + c_idx * 75
                 star2_type, star2_target = "coins", 10 + c_idx * 3
+                mods = StageModifiers(
+                    course_chunks=5 + (c_idx // 2),
+                    has_secret_pipe=True,
+                    enemy_density=0.95 + c_idx * 0.08,
+                )
             elif arch == "coin_rush":
                 obj_type = "collect_coins"
                 target = 24 + c_idx * 8
@@ -243,6 +254,9 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 mods = StageModifiers(
                     coin_rate_mult=2.25,
                     powerup_bias=("magnet", "x2", "double_jump"),
+                    course_chunks=5 + (c_idx // 3),
+                    has_secret_pipe=True,
+                    enemy_density=0.85,
                 )
             elif arch == "sky_raid":
                 obj_type = "dodge_aerial"
@@ -252,6 +266,10 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 mods = StageModifiers(
                     aerial_bias=0.78,
                     powerup_bias=("shield", "slowmo"),
+                    course_chunks=5 + (c_idx // 2),
+                    has_secret_pipe=True,
+                    vertical_focus=True,
+                    enemy_density=1.1,
                 )
             elif arch == "slash_arena":
                 obj_type = "destroy_obstacles"
@@ -262,6 +280,9 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                     powerup_bias=("sword", "energy_orb", "sword"),
                     start_swords=3,
                     start_skill_energy=100.0,
+                    course_chunks=5 + (c_idx // 3),
+                    has_secret_pipe=True,
+                    enemy_density=1.45,
                 )
             elif arch == "mini_boss":
                 obj_type = "mini_boss"
@@ -278,16 +299,22 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                     boss_single_phase=True,
                     start_swords=2,
                     start_skill_energy=65.0,
+                    course_chunks=1,
+                    has_secret_pipe=False,
+                    enemy_density=0.0,
                 )
             elif arch == "time_rush":
                 obj_type = "score"
                 target = 165 + c_idx * 70
-                t_lim = float(54 - min(10, c_idx * 1) + c_idx * 4)  # 54s -> 64s vừa kịch tính vừa công bằng
-                star2_type, star2_target = "time_left", 10
+                t_lim = float(65 + c_idx * 5)  # 65s -> 90s vừa đủ khám phá tốc độ cao
+                star2_type, star2_target = "time_left", 12
                 spd = round(spd * 1.05, 3)
                 mods = StageModifiers(
                     time_limit_sec=t_lim,
                     powerup_bias=("x2", "speed", "energy_orb"),
+                    course_chunks=5 + (c_idx // 3),
+                    has_secret_pipe=False,
+                    enemy_density=1.0,
                 )
             elif arch == "hazard_gauntlet":
                 obj_type = "dodge_obstacles"
@@ -296,6 +323,9 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 haz_rate = 0.62
                 mods = StageModifiers(
                     powerup_bias=("shield", "double_jump", "slowmo"),
+                    course_chunks=6 + (c_idx // 3),
+                    has_secret_pipe=True,
+                    enemy_density=1.15,
                 )
             elif arch == "fever_storm":
                 obj_type = "fever_trigger"
@@ -304,6 +334,9 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 mods = StageModifiers(
                     fever_gain_mult=1.65,
                     powerup_bias=("fever_star", "magnet", "fever_star"),
+                    course_chunks=5 + (c_idx // 2),
+                    has_secret_pipe=True,
+                    enemy_density=1.4,
                 )
             elif arch == "turbo_run":
                 obj_type = "score"
@@ -314,6 +347,10 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 mods = StageModifiers(
                     gap_mult=1.24,
                     powerup_bias=("shield", "slowmo", "x2"),
+                    course_chunks=6,
+                    has_secret_pipe=False,
+                    auto_scroll_speed=155.0 + c_idx * 14.0,
+                    enemy_density=1.1,
                 )
             elif arch == "night_raid":
                 obj_type = "score"
@@ -323,6 +360,9 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 mods = StageModifiers(
                     night_mode=True,
                     powerup_bias=("shield", "magnet", "energy_orb"),
+                    course_chunks=5 + (c_idx // 2),
+                    has_secret_pipe=True,
+                    enemy_density=1.15,
                 )
             elif arch == "sudden_death":
                 obj_type = "score"
@@ -335,6 +375,9 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                     start_shield=True,
                     start_swords=1,
                     powerup_bias=("shield", "sword", "slowmo"),
+                    course_chunks=5 + (c_idx // 2),
+                    has_secret_pipe=True,
+                    enemy_density=1.25,
                 )
             else:  # chapter_boss (Màn X-10!)
                 obj_type = "boss"
@@ -349,6 +392,9 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
                 mods = StageModifiers(
                     start_swords=2,
                     start_skill_energy=50.0,
+                    course_chunks=1,
+                    has_secret_pipe=False,
+                    enemy_density=0.0,
                 )
 
             stages.append(

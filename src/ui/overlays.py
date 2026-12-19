@@ -90,13 +90,13 @@ class OverlayRenderer:
 
         lines = [
             t("info_controls"),
+            t("info_platformer_tips"),
             t("info_pvp"),
             "",
             t("item_coin_desc"),
             t("item_shield_desc"),
-            t("item_speed_desc"),
-            t("item_x2_desc"),
             t("item_sword_desc"),
+            t("item_double_jump_desc"),
         ]
         y = card.y + 92
         for line in lines:

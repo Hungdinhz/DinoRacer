@@ -228,6 +228,74 @@ def generate_bounce_pad_sound() -> list[float]:
     return generate_sweep(0.20, 190, 880, volume=0.45, wave_type="sine")
 
 
+def generate_stomp_sound() -> list[float]:
+    out = []
+    out.extend(generate_sweep(0.06, 260, 110, volume=0.50, wave_type="square"))
+    out.extend(generate_sweep(0.08, 340, 760, volume=0.42, wave_type="sine"))
+    return out
+
+
+def generate_block_bump_sound() -> list[float]:
+    return generate_sweep(0.085, 220, 130, volume=0.46, wave_type="square")
+
+
+def generate_brick_break_sound() -> list[float]:
+    rng = random.Random(707)
+    n = int(SAMPLE_RATE * 0.16)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        env = max(0.0, 1.0 - i / n)
+        crunch = rng.uniform(-1.0, 1.0) * 0.55
+        thump = math.sin(2.0 * math.pi * (160 - 90 * (i / n)) * t) * 0.45
+        out.append((crunch + thump) * 0.52 * env)
+    return out
+
+
+def generate_pipe_warp_sound() -> list[float]:
+    out = []
+    for _ in range(3):
+        out.extend(generate_sweep(0.09, 520, 175, volume=0.42, wave_type="square"))
+        out.extend([0.0] * int(SAMPLE_RATE * 0.03))
+    return out
+
+
+def generate_checkpoint_sound() -> list[float]:
+    notes = [587.33, 739.99, 880.0, 1174.66]
+    out = []
+    note_n = int(SAMPLE_RATE * 0.09)
+    for freq in notes:
+        for i in range(note_n):
+            t = i / SAMPLE_RATE
+            env = max(0.0, 1.0 - (i / note_n) * 0.8)
+            out.append(math.sin(2.0 * math.pi * freq * t) * 0.45 * env)
+    return out
+
+
+def generate_flagpole_sound() -> list[float]:
+    out = []
+    out.extend(generate_sweep(0.32, 340, 1080, volume=0.42, wave_type="sine"))
+    out.extend(generate_victory_sound())
+    return out
+
+
+def generate_ground_pound_sound() -> list[float]:
+    rng = random.Random(909)
+    n = int(SAMPLE_RATE * 0.19)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        env = max(0.0, 1.0 - i / n)
+        sub = math.sin(2.0 * math.pi * (120 - 65 * (i / n)) * t) * 0.7
+        noise = rng.uniform(-0.5, 0.5) * 0.4
+        out.append((sub + noise) * 0.58 * env)
+    return out
+
+
+def generate_wall_jump_sound() -> list[float]:
+    return generate_sweep(0.11, 310, 820, volume=0.40, wave_type="sine")
+
+
 def generate_boss_music() -> list[float]:
     """Nhạc nền Đánh Boss chiptune dồn dập (vòng lặp 4 giây mượt mà)."""
     bass_line = [110.0, 110.0, 130.81, 146.83, 110.0, 110.0, 164.81, 146.83] * 2
@@ -277,6 +345,14 @@ def main() -> None:
         "boss_hit.wav": generate_boss_hit_sound,
         "boss_defeat.wav": generate_boss_defeat_sound,
         "bounce_pad.wav": generate_bounce_pad_sound,
+        "stomp.wav": generate_stomp_sound,
+        "block_bump.wav": generate_block_bump_sound,
+        "brick_break.wav": generate_brick_break_sound,
+        "pipe_warp.wav": generate_pipe_warp_sound,
+        "checkpoint.wav": generate_checkpoint_sound,
+        "flagpole.wav": generate_flagpole_sound,
+        "ground_pound.wav": generate_ground_pound_sound,
+        "wall_jump.wav": generate_wall_jump_sound,
     }
     for fname, fn in sfx_map.items():
         path = sounds_dir / fname

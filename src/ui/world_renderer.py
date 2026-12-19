@@ -240,3 +240,65 @@ class WorldRenderer:
             pygame.draw.line(
                 screen, cfg.ground_line_color, (0, self.ground_y + oy), (self.width, self.ground_y + oy), 3
             )
+
+    def draw_environment_camera(
+        self,
+        screen: pygame.Surface,
+        camera_x: float = 0.0,
+        camera_y: float = 0.0,
+        map_id: str = "valley",
+        is_underground: bool = False,
+    ) -> None:
+        """Vẽ cảnh nền Parallax gắn trực tiếp với tọa độ Camera2D (đi trái/phải nền cuộn 2 chiều thực thụ)."""
+        cfg = get_map_config(map_id)
+        if is_underground:
+            # Phòng Bí Mật Ngầm qua Ống Warp Pipe: nền hang đá tối sâu có ánh tinh thể nổi bật!
+            screen.fill((14, 16, 34))
+            par_x = int(camera_x * 0.25) % 96
+            for gx in range(-par_x, self.width + 96, 96):
+                pygame.draw.line(screen, (26, 30, 58), (gx, 0), (gx, self.height), 2)
+            for gy in range(0, self.height, 96):
+                pygame.draw.line(screen, (24, 28, 52), (0, gy), (self.width, gy), 1)
+            accent = cfg.accent_color
+            for idx in range(10):
+                cx = int((idx * 168 - camera_x * 0.18) % (self.width + 120)) - 60
+                cy = 120 + (idx % 4) * 135
+                pygame.draw.polygon(
+                    screen,
+                    tuple(max(20, c // 3) for c in accent),
+                    [(cx, cy - 16), (cx + 12, cy), (cx, cy + 16), (cx - 12, cy)],
+                )
+            return
+
+        if cfg.bg_far_path:
+            far_img = _get_map_layer_image(cfg.bg_far_path, self.width, self.height)
+            mid_img = _get_map_layer_image(cfg.bg_mid_path, self.width, self.height)
+        else:
+            far_img = _get_bg_image(1, self.width, self.height)
+            mid_img = None
+
+        if far_img is not None:
+            far_off = int(camera_x * 0.14) % self.width
+            x1 = -far_off
+            screen.blit(far_img, (x1, 0))
+            screen.blit(far_img, (x1 + self.width, 0))
+            if mid_img is not None:
+                mid_off = int(camera_x * 0.36) % self.width
+                mx1 = -mid_off
+                screen.blit(mid_img, (mx1, 0))
+                screen.blit(mid_img, (mx1 + self.width, 0))
+            screen.blit(
+                _get_horizon_haze(
+                    self.width,
+                    self.height,
+                    self.ground_y,
+                    color=cfg.haze_color,
+                    alpha_top=max(10, cfg.haze_alpha_top - 6),
+                    alpha_bottom=max(24, cfg.haze_alpha_bottom - 24),
+                ),
+                (0, 0),
+            )
+        else:
+            screen.blit(get_gradient_bg(self.width, self.height, bg_index=1), (0, 0))
+
+        self._draw_weather(screen, cfg.weather_type, cfg.weather_color)

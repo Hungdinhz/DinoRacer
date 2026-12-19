@@ -43,15 +43,30 @@ def draw_solo_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> None:
         router.font_small,
         router.font_tiny,
         router._option_pills,
+        t("solo_style_label"),
+        "solo_style",
+        [("platformer", t("style_platformer")), ("runner", t("style_runner"))],
+        s.solo_style,
+        y=104,
+        mouse_pos=mouse_pos,
+        card_x=160,
+        card_w=960,
+        row_h=44,
+    )
+    draw_pill_row(
+        router.screen,
+        router.font_small,
+        router.font_tiny,
+        router._option_pills,
         t("set_difficulty"),
         "difficulty",
         [("easy", t("diff_easy")), ("normal", t("diff_normal")), ("hard", t("diff_hard"))],
         s.difficulty,
-        y=112,
+        y=156,
         mouse_pos=mouse_pos,
         card_x=160,
         card_w=960,
-        row_h=48,
+        row_h=44,
     )
     draw_pill_row(
         router.screen,
@@ -62,20 +77,20 @@ def draw_solo_screen(router: "MenuRouter", mouse_pos: tuple[int, int]) -> None:
         "selected_map",
         get_map_options(include_cycle=True),
         s.selected_map,
-        y=168,
+        y=208,
         mouse_pos=mouse_pos,
         card_x=160,
         card_w=960,
-        row_h=48,
+        row_h=44,
     )
-    draw_map_trait_hint(router.screen, router.font_tiny, s.selected_map, y=232)
+    draw_map_trait_hint(router.screen, router.font_tiny, s.selected_map, y=268)
 
     entries = get_solo_entries()
     router._button_rects = []
-    btn_w, btn_h = 720, 78
-    start_y = 258
+    btn_w, btn_h = 720, 74
+    start_y = 294
     for idx, (lk, dk, _) in enumerate(entries):
-        rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 94, btn_w, btn_h)
+        rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 88, btn_w, btn_h)
         router._button_rects.append(rect)
         draw_animated_button(
             router.screen,

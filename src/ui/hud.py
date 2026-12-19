@@ -338,6 +338,79 @@ class HUDRenderer:
             lt = self.font_tiny.render(f"{stage_label}  ({int(ratio * 100)}%)", True, (245, 248, 255))
             screen.blit(lt, lt.get_rect(center=(cx, 27)))
 
+    def draw_platformer_hud(
+        self,
+        screen: pygame.Surface,
+        hp: int = 3,
+        max_hp: int = 3,
+        star_coins: Optional[list[bool]] = None,
+        show_hearts: bool = False,
+        show_star_coins: bool = True,
+        stomp_combo: int = 0,
+        checkpoint_reached: bool = False,
+        is_autoscroll: bool = False,
+    ) -> None:
+        """HUD bổ sung riêng cho Mario Platformer: 3 Star Coins, Tim Solo, Chuỗi Stomp & Checkpoint."""
+        # 1. Cụm 3 Đồng Xu Ngôi Sao góc phải trên (cạnh nút Pause)
+        if show_star_coins and star_coins is not None:
+            box_w, box_h = 116, 40
+            bx = self.width - 66 - box_w - 14
+            by = 20
+            pygame.draw.rect(screen, (16, 20, 38), (bx, by, box_w, box_h), border_radius=10)
+            pygame.draw.rect(screen, (245, 200, 72), (bx, by, box_w, box_h), 2, border_radius=10)
+            for idx in range(3):
+                collected = idx < len(star_coins) and star_coins[idx]
+                cx = bx + 24 + idx * 34
+                cy = by + box_h // 2
+                if collected:
+                    pygame.draw.circle(screen, (255, 210, 48), (cx, cy), 13)
+                    pygame.draw.circle(screen, (255, 248, 175), (cx, cy), 8)
+                    pygame.draw.circle(screen, (48, 28, 10), (cx, cy), 13, 2)
+                else:
+                    pygame.draw.circle(screen, (42, 46, 72), (cx, cy), 12)
+                    pygame.draw.circle(screen, (112, 120, 158), (cx, cy), 12, 2)
+
+        # 2. Khay Tim HP cho chế độ Solo Mario Platformer
+        if show_hearts:
+            hx, hy = 18, 166
+            hp_w = max(108, max_hp * 28 + 18)
+            pygame.draw.rect(screen, (16, 20, 38), (hx, hy, hp_w, 34), border_radius=8)
+            pygame.draw.rect(screen, (235, 82, 108), (hx, hy, hp_w, 34), 2, border_radius=8)
+            heart_icon = _get_small_icon("heart", (22, 22))
+            for i in range(max_hp):
+                px = hx + 10 + i * 28
+                py = hy + 6
+                if i < hp:
+                    if heart_icon is not None:
+                        screen.blit(heart_icon, (px, py))
+                    else:
+                        pygame.draw.rect(screen, (240, 58, 86), (px + 2, py + 2, 18, 18), border_radius=4)
+                else:
+                    pygame.draw.rect(screen, (48, 42, 66), (px + 3, py + 3, 16, 16), border_radius=4)
+
+        # 3. Huy hiệu Chuỗi Dẫm (Stomp Chain) hoặc Rượt Đuổi Auto-Scroll
+        badge_y = 204
+        if stomp_combo >= 2:
+            pill = pygame.Rect(18, badge_y, 172, 30)
+            pygame.draw.rect(screen, (215, 118, 22), pill, border_radius=8)
+            pygame.draw.rect(screen, (255, 235, 115), pill, 2, border_radius=8)
+            txt = self.font_tiny.render(f"{t('hud_stomp_chain')} x{stomp_combo}!", True, (255, 255, 255))
+            screen.blit(txt, txt.get_rect(center=pill.center))
+            badge_y += 36
+        if checkpoint_reached:
+            pill = pygame.Rect(18, badge_y, 146, 26)
+            pygame.draw.rect(screen, (22, 56, 46), pill, border_radius=7)
+            pygame.draw.rect(screen, (82, 240, 155), pill, 2, border_radius=7)
+            txt = self.font_tiny.render("CHECKPOINT", True, (135, 255, 185))
+            screen.blit(txt, txt.get_rect(center=pill.center))
+            badge_y += 32
+        if is_autoscroll:
+            pill = pygame.Rect(18, badge_y, 146, 26)
+            pygame.draw.rect(screen, (86, 28, 36), pill, border_radius=7)
+            pygame.draw.rect(screen, (255, 112, 95), pill, 2, border_radius=7)
+            txt = self.font_tiny.render(t("hud_autoscroll"), True, (255, 225, 130))
+            screen.blit(txt, txt.get_rect(center=pill.center))
+
     def draw_milestone_and_toasts(self, screen: pygame.Surface) -> None:
         if self._biome_banner_text:
             txt = self.font_medium.render(self._biome_banner_text, True, self._biome_banner_color)

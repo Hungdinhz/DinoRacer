@@ -139,6 +139,9 @@ class MenuRouter:
         elif group == "selected_map":
             s.selected_map = value
             s.save()
+        elif group == "solo_style":
+            s.solo_style = value
+            s.save()
         elif group == "ai_type":
             self.selected_ai_type = value
         play_sound("menu_click", volume=0.65)
