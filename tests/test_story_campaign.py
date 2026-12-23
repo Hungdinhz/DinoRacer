@@ -230,33 +230,33 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
         s_coin = StoryGameSession(self.screen, stage_id="1-2")
         self.assertGreater(s_coin._coin_rate_mult, 2.0)
         s_coin.coins_earned = s_coin.stage.target_value
-        self.assertTrue(s_coin._is_goal_reached())
+        self.assertTrue(s_coin._is_mission_objective_met())
         s_coin.draw()
 
         # sky_raid (1-3): high aerial_bias & dodge_aerial goal
         s_sky = StoryGameSession(self.screen, stage_id="1-3")
         self.assertGreaterEqual(s_sky._aerial_bias, 0.75)
         s_sky.aerials_dodged = s_sky.stage.target_value
-        self.assertTrue(s_sky._is_goal_reached())
+        self.assertTrue(s_sky._is_mission_objective_met())
         s_sky.draw()
 
-        # slash_arena (1-4): starts with 3 swords & 100% skill energy
+        # slash_arena (1-4): starts with 3 swords & 40% skill energy
         s_slash = StoryGameSession(self.screen, stage_id="1-4")
         self.assertGreaterEqual(s_slash.dino.sword_charges, 3)
-        self.assertEqual(s_slash.skill.energy, 100.0)
+        self.assertAlmostEqual(s_slash.skill.energy, s_slash.skill.max_energy * 0.40, delta=1.0)
         s_slash.obstacles_destroyed = s_slash.stage.target_value
-        self.assertTrue(s_slash._is_goal_reached())
+        self.assertTrue(s_slash._is_mission_objective_met())
         s_slash.draw()
 
-        # mini_boss (1-5): reduced HP, single_phase (never enrages!)
+        # mini_boss (1-5): reduced HP (~58%), upgraded 2-phase (enrages <= 50% HP!)
         s_mini = StoryGameSession(self.screen, stage_id="1-5")
         s_mini.skip_dialogue()
         self.assertIsNotNone(s_mini.boss)
         self.assertTrue(s_mini.boss.is_mini)
-        self.assertTrue(s_mini.boss.single_phase)
         self.assertLess(s_mini.boss.max_hp, get_boss_spec("storm_roc").max_hp)
         s_mini.boss.take_damage(s_mini.boss.max_hp - 5)
-        self.assertFalse(s_mini.boss.enraged)
+        self.assertTrue(s_mini.boss.enraged)
+        self.assertEqual(s_mini.boss.phase, 2)
         s_mini.draw()
 
         # time_rush (1-6): countdown triggers timeout, revive grants +18s
@@ -274,7 +274,7 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
         s_haz = StoryGameSession(self.screen, stage_id="1-7")
         self.assertGreaterEqual(s_haz.hazard_spawn_rate, 0.60)
         s_haz.obstacles_dodged = s_haz.stage.target_value
-        self.assertTrue(s_haz._is_goal_reached())
+        self.assertTrue(s_haz._is_mission_objective_met())
 
         # fever_storm (1-8): boosted FEVER gauge fill multiplier
         s_fev = StoryGameSession(self.screen, stage_id="1-8")
@@ -421,14 +421,15 @@ class TestStoryCampaignAndMetaSystems(HeadlessGameTestCase):
             fh.update(1 / 60)
         self.assertGreaterEqual(fh.x, 500.0, f"FallingHazard landed too close to Dino: x={fh.x}")
 
-        # 2. Story Mario Platformer non-boss stage has GoalFlagpole -> grabbing & sliding wins!
+        # 2. Story Platformer non-boss stage has GoalFlagpole -> mission met + grabbing & sliding wins!
         sess = StoryGameSession(self.screen, stage_id="1-1")
         while sess.dialogue_phase != "none":
             sess.advance_dialogue()
         self.assertIsNotNone(sess.finish_gate)
         self.assertFalse(sess.finish_gate.reached)
         self.assertFalse(sess.game_won)
-        # Move Dino onto Goal Flagpole top section!
+        # Fulfill stage 1-1 score mission so flagpole unlocks!
+        sess.score = sess.stage.target_value
         flag = sess.finish_gate
         sess.dino.x = flag.x - sess.dino.width * 0.5
         sess.dino.y = flag.ground_y - flag.height + 24.0

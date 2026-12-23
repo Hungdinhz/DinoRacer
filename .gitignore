@@ -32,5 +32,38 @@ jump_model.pkl
 duck_model.pkl
 checkpoints/
 models/
+models_ppo/
+runs/
+tb_logs/
+events.out.tfevents.*
+*.pt
+*.pth
+*.ckpt
+server_data/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 .dinoracer_data/
 check.txt
+
+# ==========================================
+# AI Agents & Skills (Antigravity / Claude)
+# ==========================================
+.agents/
+.claude/
+
+# ==========================================
+# IDE, Node & Environment (MCP / PixelFX)
+# ==========================================
+.vscode/
+node_modules/
+.env
+.env.local
+
+# ==========================================
+# OS Generated Files (Windows / macOS)
+# ==========================================
+Thumbs.db
+Desktop.ini
+.DS_Store

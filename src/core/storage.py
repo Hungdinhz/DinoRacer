@@ -79,7 +79,14 @@ DEFAULT_PROFILE: dict[str, Any] = {
         "buff_duration": 0,
         "coin_magnet": 0,
         "coin_bonus": 0,
+        "sword_mastery": 0,
+        "stomp_shockwave": 0,
+        "armor_iframes": 0,
+        "dash_agility": 0,
+        "fever_mastery": 0,
+        "relic_fortune": 0,
     },
+    "fossils_collected": [],
     "daily_quests": {
         "date": "",
         "quests": [],
@@ -543,22 +550,25 @@ class PlayerProfileStore:
 
     def upgrade_stat(self, upgrade_id: str) -> tuple[bool, int]:
         """Nâng 1 cấp chỉ số vĩnh viễn bằng Xu. Trả về (success, new_level)."""
-        from config.upgrades import UPGRADE_BY_ID
+        from config.upgrades import UPGRADE_BY_ID, get_upgrade_cost
 
         spec = UPGRADE_BY_ID.get(upgrade_id)
         if spec is None:
             return False, 0
         upgrades = self._data.setdefault("upgrades", {})
         cur = int(upgrades.get(upgrade_id, 0))
-        if cur >= spec.max_level:
+        cost = get_upgrade_cost(upgrade_id, cur)
+        if cost is None:
             return False, cur
-        cost = int(spec.costs[cur])
         if self.coins < cost:
             return False, cur
         self._data["coins"] = self.coins - cost
         upgrades[upgrade_id] = cur + 1
         self.save()
         return True, cur + 1
+
+    def buy_upgrade(self, upgrade_id: str) -> tuple[bool, int]:
+        return self.upgrade_stat(upgrade_id)
 
     # ==================== STORY CAMPAIGN PROGRESSION ====================
 
@@ -808,6 +818,51 @@ class PlayerProfileStore:
 
         newly = self._evaluate_achievements(score=score)
         return is_new_hs, newly
+
+    # ==================== BỘ SƯU TẬP HÓA THẠCH CỔ ĐẠI (18 MẪU / 6 BIOME) ====================
+
+    def get_collected_fossils(self) -> list[str]:
+        raw = self._data.get("fossils_collected", [])
+        return list(raw) if isinstance(raw, list) else []
+
+    def collect_fossil(self, fossil_id: str) -> bool:
+        """Lưu 1 Hóa Thạch Cổ Đại mới (vd 'valley_1'..'void_core_3'). Trả về True nếu là mẫu MỚI!"""
+        fid = str(fossil_id or "").strip()
+        if not fid:
+            return False
+        cur = self.get_collected_fossils()
+        if fid in cur:
+            return False
+        cur.append(fid)
+        cur.sort()
+        self._data["fossils_collected"] = cur
+        self.save()
+        return True
+
+    def get_fossil_bonuses(self) -> dict[str, float]:
+        """Tính các thưởng vĩnh viễn khi hoàn thành đủ bộ 3 Hóa Thạch của từng Biome!"""
+        got = set(self.get_collected_fossils())
+        bonuses = {
+            "score_mult": 1.0,
+            "coin_mult": 1.0,
+            "boss_dmg_mult": 1.0,
+            "fever_dur_bonus": 0.0,
+            "skill_charge_mult": 1.0,
+            "start_swords": 0.0,
+        }
+        if {"valley_1", "valley_2", "valley_3"}.issubset(got):
+            bonuses["score_mult"] += 0.05
+        if {"desert_1", "desert_2", "desert_3"}.issubset(got):
+            bonuses["coin_mult"] += 0.05
+        if {"volcano_1", "volcano_2", "volcano_3"}.issubset(got):
+            bonuses["boss_dmg_mult"] += 0.08
+        if {"glacier_1", "glacier_2", "glacier_3"}.issubset(got):
+            bonuses["fever_dur_bonus"] += 0.5
+        if {"cyber_1", "cyber_2", "cyber_3"}.issubset(got):
+            bonuses["skill_charge_mult"] += 0.06
+        if {"void_core_1", "void_core_2", "void_core_3"}.issubset(got):
+            bonuses["start_swords"] += 1.0
+        return bonuses
 
 
 _settings_store: GameSettingsStore | None = None

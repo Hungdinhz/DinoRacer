@@ -31,7 +31,8 @@ from src.core.resources import play_music, play_sound
 from src.core.storage import get_profile, get_settings
 from src.entities.boss import BossEntity
 from src.entities.dino import PlatformerInput
-from src.entities.items import CounterOrbItem, HeartItem
+from src.entities.enemies import ChargerEnemy, FlyerEnemy, WalkerEnemy
+from src.entities.items import Coin, CounterOrbItem, FeverStarItem, HeartItem
 from src.entities.particles import FloatingText
 from src.entities.projectiles import BossProjectile, HeroProjectile
 from src.gameplay.level_builder import GROUND_ROW, TS, BuiltLevel, build_campaign_level
@@ -95,12 +96,17 @@ class StoryGameSession(PlatformerSession):
             self.shield_timer = max(self.shield_timer, 12.0)
         if mods.start_swords > 0:
             self.dino.sword_charges = max(self.dino.sword_charges, mods.start_swords)
-        self.skill.energy = max(self.skill.energy, min(gs.SKILL_MAX_ENERGY, float(mods.start_skill_energy)))
+        if mods.start_skill_energy > 0.0:
+            target_e = self.skill.max_energy * (min(100.0, float(mods.start_skill_energy)) / 100.0)
+            self.skill.energy = max(self.skill.energy, target_e)
 
-        # Đồng hồ đếm ngược cho màn Đua Giờ (time_rush)
+        # Đồng hồ đếm ngược cho màn Đua Giờ (time_rush) & Bộ tiếp viện chống kẹt nhiệm vụ cuối màn
         self.stage_time_limit: float = float(mods.time_limit_sec)
         self.stage_time_remaining: float = self.stage_time_limit
         self._night_surface: Optional[pygame.Surface] = None
+        self._goal_supply_timer: float = 2.0
+        self._boss_hearts_dropped: int = 0
+        self._revive_gem_cost: int = max(2, 5 - self._upg_relic_lv)
 
         self.hits_taken = 0
         self.revive_used: bool = False
@@ -123,8 +129,8 @@ class StoryGameSession(PlatformerSession):
         # Khởi tạo Đấu Trường Boss 2D (Mini-Boss X-5 hoặc Chapter Boss X-10)
         self.boss: Optional[BossEntity] = None
         self.boss_projectiles: list[BossProjectile] = []
-        self._counter_orb_timer: float = 2.4 if mods.is_mini_boss else 3.0
-        self._heart_drop_timer: float = 14.0
+        self._counter_orb_timer: float = 4.6 if mods.is_mini_boss else 5.4
+        self._heart_drop_timer: float = 28.0
         if self.stage.boss_id:
             arena_gy = GROUND_ROW * TS
             self.boss = BossEntity(
@@ -197,13 +203,14 @@ class StoryGameSession(PlatformerSession):
                 self.shake_timer = max(self.shake_timer, 0.18)
                 hit_any = True
 
-        # Cận chiến Kiếm trực tiếp vào Boss nếu đứng gần!
+        # Cận chiến Kiếm trực tiếp vào Boss (Giáp Hộ Thể giảm 60% nếu Boss chưa bị Choáng!)
         if not self.boss.defeated and slash_rect.colliderect(self.boss.get_rect()):
-            dmg = int(round(24 * self._upg_boss_dmg_mult))
-            dealt = self.boss.take_damage(dmg)
+            dmg = int(round(26 * self._upg_boss_dmg_mult))
+            dealt = self.boss.take_damage(dmg, source="melee")
             bx, by = self.boss.center
             self._spawn_burst(bx, by, [(255, 235, 95), (255, 255, 255)], count=14)
-            self.floating_texts.append(FloatingText(bx - 20, by - 36, f"-{dealt}", (255, 225, 75)))
+            lbl = f"-{dealt} (GIÁP)" if not self.boss.is_stomp_vulnerable else f"-{dealt}!"
+            self.floating_texts.append(FloatingText(bx - 28, by - 36, lbl, (220, 225, 245) if not self.boss.is_stomp_vulnerable else (255, 225, 75)))
             self.shake_timer = max(self.shake_timer, 0.14)
             hit_any = True
         return hit_any
@@ -292,18 +299,45 @@ class StoryGameSession(PlatformerSession):
             return int(self.fever.triggers_count)
         return 0
 
+    def _is_mission_objective_met(self) -> bool:
+        st = self.stage
+        if st.objective_type in ("boss", "mini_boss"):
+            return self.boss is not None and self.boss.defeated
+        return self._get_objective_current() >= st.target_value
+
+    def _get_objective_short_desc(self) -> tuple[str, int, int]:
+        st = self.stage
+        cur = self._get_objective_current()
+        tgt = max(1, int(st.target_value))
+        names = {
+            "score": "Điểm",
+            "collect_coins": "Xu",
+            "dodge_aerial": "Quái Bay",
+            "destroy_obstacles": "Hạ Quái/Gạch",
+            "dodge_obstacles": "Vượt Quái",
+            "fever_trigger": "FEVER",
+        }
+        return names.get(st.objective_type, "Mục Tiêu"), cur, tgt
+
+    def _can_grab_flagpole(self) -> tuple[bool, str]:
+        if self._is_mission_objective_met():
+            return True, ""
+        name, cur, tgt = self._get_objective_short_desc()
+        remain = max(1, tgt - cur)
+        return False, f"Thiếu {remain} {name}!"
+
     def _get_progress_ratio(self) -> float:
         st = self.stage
         if st.objective_type in ("boss", "mini_boss") and self.boss is not None:
             return max(0.0, min(1.0, 1.0 - (self.boss.hp / max(1, self.boss.max_hp))))
-        return self._get_course_progress()
+        return max(0.0, min(1.0, self._get_objective_current() / max(1.0, float(st.target_value))))
 
     def _is_goal_reached(self) -> bool:
         if self.stage.objective_type in ("boss", "mini_boss"):
             return self.boss is not None and self.boss.defeated
-        if self.room.goal_flagpole is not None and self.room.goal_flagpole.reached:
-            return True
-        return self._get_objective_current() >= self.stage.target_value
+        if self.room.goal_flagpole is not None:
+            return self.room.goal_flagpole.reached and self._is_mission_objective_met()
+        return self._is_mission_objective_met()
 
     def _on_flagpole_victory(self) -> None:
         if not self.boss_rush_mode and not self._outro_done and self.stage.outro_dialogue:
@@ -380,10 +414,43 @@ class StoryGameSession(PlatformerSession):
                 self._finalize_run(won=False, timeout=True)
                 return True
 
-        # Logic Đấu Trường Boss 2D Đa Tầng
+        # Bộ tiếp viện chống kẹt (Anti-Softlock): Nếu Dino gần Cột Cờ mà chưa đủ nhiệm vụ, thả thêm tài nguyên mục tiêu!
+        if (
+            self.boss is None
+            and self.room.goal_flagpole is not None
+            and not self._is_mission_objective_met()
+            and abs(self.room.goal_flagpole.x - self.dino.x) <= 620.0
+        ):
+            self._goal_supply_timer -= dt
+            if self._goal_supply_timer <= 0.0:
+                self._goal_supply_timer = 3.2
+                gx = max(240.0, self.room.goal_flagpole.x - 360.0)
+                gy = float(GROUND_ROW * TS)
+                ot = self.stage.objective_type
+                if ot == "collect_coins":
+                    for k in range(5):
+                        c = Coin(gx + k * 48.0, 0.0, ground_y=int(gy), y_offset=54.0 + (k % 2) * 32.0, world_static=True)
+                        self.room.items.append(c)
+                elif ot == "dodge_aerial":
+                    if len(self.room.enemies) < 5:
+                        self.room.enemies.append(FlyerEnemy(gx + 140.0, gy - 165.0, map_id=self.map_id, patrol_range=170.0))
+                        self.room.enemies.append(FlyerEnemy(gx + 260.0, gy - 210.0, map_id=self.map_id, patrol_range=150.0))
+                elif ot == "fever_trigger":
+                    fs = FeverStarItem(gx + 110.0, 0.0, ground_y=int(gy))
+                    fs.world_static = True
+                    self.room.items.append(fs)
+                    if len(self.room.enemies) < 4:
+                        self.room.enemies.append(WalkerEnemy(gx + 200.0, gy - 42.0, map_id=self.map_id))
+                else:
+                    if len(self.room.enemies) < 5:
+                        self.room.enemies.append(WalkerEnemy(gx + 120.0, gy - 42.0, map_id=self.map_id))
+                        self.room.enemies.append(ChargerEnemy(gx + 260.0, gy - 42.0, map_id=self.map_id))
+                self.floating_texts.append(FloatingText(gx, gy - 150.0, "ĐỢT TIẾP VIỆN NHIỆM VỤ!", (115, 240, 255)))
+
+        # Logic Đấu Trường Boss 2D Đa Tầng (3 Phase + Giáp + Triệu hồi Quái Con!)
         if self.boss is not None and not self.boss.defeated:
             if self.skill.boss_damage_pending > 0:
-                dmg = self.boss.take_damage(self.skill.boss_damage_pending)
+                dmg = self.boss.take_damage(self.skill.boss_damage_pending, source="skill")
                 self.skill.boss_damage_pending = 0
                 bx, by = self.boss.center
                 self._spawn_burst(bx, by, [self.skill.skill_color, (255, 255, 255)], count=24, speed_scale=1.2)
@@ -395,31 +462,53 @@ class StoryGameSession(PlatformerSession):
             if new_boss_projs:
                 self.boss_projectiles.extend(new_boss_projs)
 
-            # Đạn Hero bắn trúng Boss
+            # Boss triệu hồi quái con theo Biome (tối đa 3 con trên sân cùng lúc)
+            if self.boss.pending_minion_summon > 0:
+                to_spawn = self.boss.pending_minion_summon
+                self.boss.pending_minion_summon = 0
+                active_minions = sum(1 for e in self.room.enemies if e.alive)
+                gy = float(GROUND_ROW * TS)
+                for k in range(min(to_spawn, max(0, 3 - active_minions))):
+                    mx = max(float(3 * TS), min(float(28 * TS), self.boss.x + (-90.0 if k % 2 == 0 else 90.0)))
+                    if k % 2 == 0:
+                        self.room.enemies.append(WalkerEnemy(mx, gy - 42.0, map_id=self.map_id))
+                    else:
+                        self.room.enemies.append(FlyerEnemy(mx, gy - 175.0, map_id=self.map_id, patrol_range=180.0))
+                self.floating_texts.append(FloatingText(self.boss.x - 20, self.boss.y - 34, "TRIỆU HỒI QUÁI CON!", (255, 138, 72)))
+
+            # Đạn Hero bắn trúng Boss (Parry đánh vỡ Giáp Boss sau 2 lần!)
             boss_rect = self.boss.get_rect()
             for proj in list(self.hero_projectiles):
                 if not proj.alive:
                     continue
                 if boss_rect.colliderect(proj.get_rect()):
-                    dmg = self.boss.take_damage(proj.damage)
                     bx, by = self.boss.center
+                    if proj.kind == "parried_bolt":
+                        dmg, broke = self.boss.on_parry_hit(proj.damage)
+                        lbl = f"PHÁ GIÁP! -{dmg}!" if broke else f"PARRY -{dmg}"
+                        self.floating_texts.append(FloatingText(bx - 40, by - 38, lbl, (255, 232, 72)))
+                    else:
+                        dmg = self.boss.take_damage(proj.damage, source="projectile")
+                        self.floating_texts.append(FloatingText(bx - 24, by - 34, f"-{dmg}", (255, 215, 75)))
                     self._spawn_burst(bx, by, [proj.color, (255, 240, 150), (255, 255, 255)], count=18)
-                    self.floating_texts.append(FloatingText(bx - 24, by - 34, f"-{dmg}", (255, 215, 75)))
-                    self.shake_timer = max(self.shake_timer, 0.14)
+                    self.shake_timer = max(self.shake_timer, 0.16)
                     if not proj.pierce:
                         proj.alive = False
             self.hero_projectiles = [p for p in self.hero_projectiles if p.alive]
 
-            # DẪM ĐẦU BOSS (Mario Boss Stomp!) khi Boss choáng (is_stomp_vulnerable)!
+            # DẪM ĐẦU BOSS khi Boss bị Choáng (Mốc Lv.5 Sát Thương Boss: +25% Chí mạng Dẫm Đầu!)
             dino_rect = self.dino.get_rect()
             if self.boss.is_stomp_vulnerable:
                 if (self.dino.vel_y > 0.0 or self.dino.is_ground_pounding) and dino_rect.colliderect(self.boss.get_stomp_rect()):
-                    base_stomp = 64 if self.dino.is_ground_pounding else 38
-                    dmg = int(round(base_stomp * self._upg_boss_dmg_mult))
+                    base_stomp = 74 if self.dino.is_ground_pounding else 46
+                    crit_mult = 1.25 if self._upg_boss_lv >= 5 else 1.0
+                    dmg = int(round(base_stomp * self._upg_boss_dmg_mult * crit_mult))
                     dealt = self.boss.on_stomped(dmg)
                     self.dino.trigger_stomp_bounce(jump_held=True)
+                    self.dino.air_dash_used = False
                     self.dino.invuln_timer = max(self.dino.invuln_timer, 0.55)
-                    self.skill.add_energy(22.0)
+                    self._add_style(24.0)
+                    self._add_score(25)
                     bx, by = self.boss.center
                     self._spawn_burst(bx, self.boss.y + 12, [(255, 228, 70), (255, 110, 75), (255, 255, 255)], count=28, speed_scale=1.25)
                     self.floating_texts.append(FloatingText(bx - 42, self.boss.y - 32, f"{t('float_boss_stomp')} -{dealt}!", (255, 230, 75)))
@@ -440,14 +529,17 @@ class StoryGameSession(PlatformerSession):
                 self.dino.vel_x = 320.0 * push
                 self.dino.vel_y = -340.0
 
-            # Đạn Boss & va chạm Dino
+            # Đạn Boss & va chạm Dino (Mốc Lv.5 Dash xuyên đạn thường, Lv.5 FEVER hóa đạn thành Xu!)
             for bp in list(self.boss_projectiles):
                 bp.update(dt)
                 if not bp.alive or not bp.is_active_hazard():
                     continue
                 if dino_rect.colliderect(bp.get_rect()):
-                    if self.fever.is_active or self.skill.is_invincible or self.skill.is_phantom_mode:
+                    dash_dodge = (self._upg_dash_lv >= 5 and self.dino.dash_timer > 0.0 and bp.kind != "laser_sweep")
+                    if self.fever.is_active or self.skill.is_invincible or self.skill.is_phantom_mode or dash_dodge:
                         bp.alive = False
+                        if self.fever.is_active and self._upg_fever_lv >= 5:
+                            self.coins_earned += 3
                         self._spawn_burst(bp.x, bp.y, [(255, 225, 85), (255, 255, 255)], count=10)
                         continue
                     if self.dino.invuln_timer <= 0.0:
@@ -457,17 +549,15 @@ class StoryGameSession(PlatformerSession):
                             return True
             self.boss_projectiles = [bp for bp in self.boss_projectiles if bp.alive]
 
-            # Sinh Lõi Phản Công (CounterOrb) rải đều trên các bệ Đấu Trường Boss!
+            # Sinh Lõi Phản Công (CounterOrb) chậm hơn (5.2s, tối đa 1 quả trên bệ cao buộc người chơi di chuyển!)
             self._counter_orb_timer -= dt
             active_orbs = sum(1 for it in self.room.items if isinstance(it, CounterOrbItem))
-            if self._counter_orb_timer <= 0.0 and active_orbs < 2:
-                self._counter_orb_timer = 2.6 if self.stage.modifiers.is_mini_boss else 3.2
+            if self._counter_orb_timer <= 0.0 and active_orbs < 1:
+                self._counter_orb_timer = 4.8 if self.stage.modifiers.is_mini_boss else 5.5
                 spots = [
                     (float(7 * TS), float(9 * TS)),
                     (float(16 * TS), float(7 * TS)),
                     (float(24 * TS), float(9 * TS)),
-                    (float(12 * TS), float((GROUND_ROW - 1) * TS)),
-                    (float(20 * TS), float((GROUND_ROW - 1) * TS)),
                 ]
                 ox, oy = self._rng.choice(spots)
                 orb = CounterOrbItem(ox, 0.0, ground_y=int(oy + 64), y_offset=0.0)
@@ -476,11 +566,12 @@ class StoryGameSession(PlatformerSession):
                 orb.y = orb.base_y
                 self.room.items.append(orb)
 
-            # Hồi Tim định kỳ trong Đấu Trường Boss nếu mất máu
-            if self.hp < self.max_hp and self.max_hp > 1:
+            # Giới hạn hồi Tim: tối đa 2 lần cả trận Boss (cách nhau 28s) để giữ độ căng thẳng!
+            if self.hp < self.max_hp and self.max_hp > 1 and self._boss_hearts_dropped < 2:
                 self._heart_drop_timer -= dt
                 if self._heart_drop_timer <= 0.0:
-                    self._heart_drop_timer = 16.0
+                    self._heart_drop_timer = 28.0
+                    self._boss_hearts_dropped += 1
                     h_item = HeartItem(float(16 * TS), 0.0, ground_y=GROUND_ROW * TS, y_pad=32)
                     h_item.world_static = True
                     h_item.base_y = float(7 * TS - 24)
@@ -572,7 +663,11 @@ class StoryGameSession(PlatformerSession):
 
     def _format_short_hud_label(self) -> str:
         st = self.stage
-        base = f"{st.id} • {t(st.name_key)}"
+        name, cur, tgt = self._get_objective_short_desc()
+        if self._is_mission_objective_met():
+            base = f"{st.id} • ĐẠT! Về Cột Cờ Đích!"
+        else:
+            base = f"{st.id} • {name}: {cur}/{tgt}"
         if self.stage_time_limit > 0.0:
             sec = max(0, int(self.stage_time_remaining + 0.99))
             return f"{base}  |  {sec}s"
@@ -581,11 +676,11 @@ class StoryGameSession(PlatformerSession):
     def _draw_extra_hud(self, mouse_pos: Optional[tuple[int, int]] = None) -> None:
         boss_name = None
         if self.boss is not None:
-            prefix = "MINI-BOSS " if self.boss.is_mini else ""
+            prefix = "MINI-BOSS " if self.boss.is_mini else f"P{self.boss.phase} "
             boss_name = f"{prefix}{t(self.boss.spec.name_key)}"
             if self.boss.is_stomp_vulnerable:
                 boss_name = f"{boss_name} — {t('hud_boss_stomp_hint')}"
-        accent = ARCHETYPE_COLORS.get(self.stage.archetype, (85, 225, 145))
+        accent = (82, 245, 152) if self._is_mission_objective_met() else ARCHETYPE_COLORS.get(self.stage.archetype, (85, 225, 145))
         if self.stage_time_limit > 0.0 and self.stage_time_remaining <= 10.0:
             accent = (255, 78, 90)
         self.ui.draw_story_hud(
@@ -633,18 +728,19 @@ class StoryGameSession(PlatformerSession):
             )
         elif self.game_over:
             monet = get_monetization()
+            free_boss_rev = (self.boss is not None and self._upg_relic_lv >= 5 and not self._free_boss_revive_used)
             self.ui.draw_story_defeat(
                 self.screen,
                 stage_label=stage_lbl,
                 can_revive=not self.revive_used,
                 gems_balance=get_profile().gems,
-                revive_gem_cost=5,
+                revive_gem_cost=(0 if free_boss_rev else self._revive_gem_cost),
                 has_remove_ads=monet.has_removed_ads(),
                 mouse_pos=mouse_pos,
             )
 
     async def run(self) -> str:
-        """Vòng lặp chơi 1 màn Cốt Truyện Mario Platformer chuẩn Async."""
+        """Vòng lặp chơi 1 màn Cốt Truyện DinoRacer Platformer chuẩn Async."""
         self.reset()
         running = True
 
@@ -655,6 +751,7 @@ class StoryGameSession(PlatformerSession):
             jump_pressed = False
             jump_released = False
             down_pressed = False
+            dash_pressed = False
 
             for event in pygame.event.get():
                 if self.dm.handle_window_event(event):
@@ -766,7 +863,11 @@ class StoryGameSession(PlatformerSession):
                             if res.rewarded:
                                 self.revive_player()
                         elif act == "revive_gem" and not self.revive_used:
-                            if get_profile().spend_gems(5):
+                            free_boss_rev = (self.boss is not None and self._upg_relic_lv >= 5 and not self._free_boss_revive_used)
+                            if free_boss_rev:
+                                self._free_boss_revive_used = True
+                                self.revive_player()
+                            elif get_profile().spend_gems(self._revive_gem_cost):
                                 self.revive_player()
                         elif act == "restart":
                             play_sound("menu_click", volume=0.7)
@@ -797,13 +898,25 @@ class StoryGameSession(PlatformerSession):
                     continue
 
                 if event.type == pygame.KEYDOWN:
-                    if event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
+                    if event.key == pygame.K_F3:
+                        self.debug_hitboxes = not self.debug_hitboxes
+                    elif event.key in (pygame.K_SPACE, pygame.K_UP, pygame.K_w):
                         jump_pressed = True
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
                         down_pressed = True
+                    elif event.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_l):
+                        dash_pressed = True
+                    elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+                        tap_dir = -1 if event.key in (pygame.K_LEFT, pygame.K_a) else 1
+                        if tap_dir == self._last_tap_dir and (self.elapsed_time - self._last_tap_time) <= 0.24:
+                            dash_pressed = True
+                            self._last_tap_time = -10.0
+                        else:
+                            self._last_tap_dir = tap_dir
+                            self._last_tap_time = self.elapsed_time
                     elif event.key in (pygame.K_t, pygame.K_j, pygame.K_f):
                         self.try_sword_slash()
-                    elif event.key in (pygame.K_q, pygame.K_e, pygame.K_LSHIFT, pygame.K_RSHIFT):
+                    elif event.key in (pygame.K_q, pygame.K_e):
                         self.try_activate_skill()
                     elif event.key in (pygame.K_p, pygame.K_ESCAPE):
                         self.paused = True
@@ -819,7 +932,7 @@ class StoryGameSession(PlatformerSession):
                 if self.touch.skill_just_pressed:
                     self.try_activate_skill()
 
-            inp = self._gather_input(jump_pressed, jump_released, down_pressed)
+            inp = self._gather_input(jump_pressed, jump_released, down_pressed, dash_pressed=dash_pressed)
             self.update(inp=inp, dt=dt)
             if self.boss_rush_mode and self.game_won:
                 return "boss_rush_next"

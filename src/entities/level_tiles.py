@@ -238,26 +238,87 @@ def _get_cached_tile_surface(map_id: str, tile_type: int, has_air_above: bool, t
         pygame.draw.rect(surf, ink, (0, 0, ts, ts), 2, border_radius=3)
 
     elif tile_type in (TileType.QUESTION, TileType.QUESTION_MULTI):
-        base = (248, 186, 36) if tile_type == TileType.QUESTION else (255, 146, 42)
-        hi = (255, 236, 130)
-        pygame.draw.rect(surf, base, (0, 0, ts, ts), border_radius=6)
-        pygame.draw.rect(surf, hi, (3, 3, ts - 6, 8), border_radius=3)
-        pygame.draw.rect(surf, ink, (0, 0, ts, ts), 2, border_radius=6)
-        # 4 đinh tán góc
-        for rx, ry in ((6, 6), (ts - 6, 6), (6, ts - 6), (ts - 6, ts - 6)):
-            pygame.draw.circle(surf, (132, 74, 16), (rx, ry), 2)
-        f = get_cached_font("vn", 28, bold=True)
-        sh = f.render("?", True, (115, 58, 12))
-        qt = f.render("?", True, (255, 252, 235))
-        surf.blit(sh, sh.get_rect(center=(ts // 2 + 2, ts // 2 + 2)))
-        surf.blit(qt, qt.get_rect(center=(ts // 2, ts // 2)))
+        # Khối Hổ Phách Cổ Tự theo Biome (Ancient Amber Relic Cube — bản sắc riêng của DinoRacer, không dùng dấu '?' Mario!)
+        is_royal = (tile_type == TileType.QUESTION_MULTI)
+        biome_amber: dict[str, tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]] = {
+            "valley": ((236, 152, 34), (255, 224, 118), (118, 62, 18)),
+            "desert": ((242, 168, 42), (255, 236, 138), (138, 72, 20)),
+            "volcano": ((238, 86, 36), (255, 198, 82), (112, 28, 18)),
+            "glacier": ((76, 194, 242), (218, 248, 255), (34, 96, 146)),
+            "cyber": ((52, 214, 245), (195, 252, 255), (42, 46, 128)),
+            "void_core": ((178, 82, 242), (255, 222, 108), (74, 26, 118)),
+        }
+        base, hi, rim = biome_amber.get(map_id, biome_amber["valley"])
+        if is_royal:
+            base = (255, 142, 36)
+            hi = (255, 242, 146)
+            rim = (138, 52, 14)
+
+        # Khung đá cổ chạm khắc vát góc chứa lõi hổ phách tinh thể
+        pygame.draw.rect(surf, rim, (0, 0, ts, ts), border_radius=7)
+        pygame.draw.rect(surf, base, (3, 3, ts - 6, ts - 6), border_radius=5)
+        # Bề mặt pha lê đa giác sáng phía trên
+        pygame.draw.polygon(surf, hi, [(5, 5), (ts - 5, 5), (ts - 10, 12), (10, 12)])
+        # Viền nứt tinh thể góc
+        for cx_c, cy_c in ((6, 6), (ts - 6, 6), (6, ts - 6), (ts - 6, ts - 6)):
+            pygame.draw.rect(surf, hi, (cx_c - 2, cy_c - 2, 4, 4))
+
+        # Cổ tự (Biome Rune Emblem) phát sáng giữa khối hổ phách
+        cx, cy = ts // 2, ts // 2
+        rune_dk = (48, 22, 14)
+        rune_hi = (255, 250, 224)
+        if is_royal:
+            # Tinh thể 3 đỉnh Hoàng Kim
+            pts = [(cx, cy - 11), (cx + 11, cy), (cx, cy + 11), (cx - 11, cy)]
+            pygame.draw.polygon(surf, rune_dk, [(x + 1, y + 1) for x, y in pts])
+            pygame.draw.polygon(surf, rune_hi, pts)
+            pygame.draw.polygon(surf, base, [(cx, cy - 5), (cx + 5, cy), (cx, cy + 5), (cx - 5, cy)])
+        elif map_id == "valley":
+            # Móng vuốt khủng long 3 vạch cổ đại
+            for ox_c, h_c in ((-7, 13), (0, 17), (7, 13)):
+                pygame.draw.rect(surf, rune_dk, (cx + ox_c - 1, cy - h_c // 2 + 1, 4, h_c))
+                pygame.draw.rect(surf, rune_hi, (cx + ox_c - 2, cy - h_c // 2, 4, h_c))
+        elif map_id == "desert":
+            # Bọ hung mặt trời sa mạc
+            pygame.draw.circle(surf, rune_dk, (cx + 1, cy + 1), 9)
+            pygame.draw.circle(surf, rune_hi, (cx, cy), 8)
+            pygame.draw.circle(surf, base, (cx, cy), 4)
+            pygame.draw.line(surf, rune_hi, (cx - 12, cy), (cx + 12, cy), 3)
+        elif map_id == "volcano":
+            # Cổ tự ngọn lửa lõi magma
+            pts = [(cx, cy - 12), (cx + 9, cy + 3), (cx + 4, cy + 11), (cx - 4, cy + 11), (cx - 9, cy + 3)]
+            pygame.draw.polygon(surf, rune_dk, [(x + 1, y + 1) for x, y in pts])
+            pygame.draw.polygon(surf, rune_hi, pts)
+            pygame.draw.polygon(surf, base, [(cx, cy - 3), (cx + 4, cy + 7), (cx - 4, cy + 7)])
+        elif map_id == "glacier":
+            # Bông tinh thể băng 6 nhánh
+            pygame.draw.line(surf, rune_hi, (cx, cy - 11), (cx, cy + 11), 3)
+            pygame.draw.line(surf, rune_hi, (cx - 10, cy - 6), (cx + 10, cy + 6), 3)
+            pygame.draw.line(surf, rune_hi, (cx - 10, cy + 6), (cx + 10, cy - 6), 3)
+            pygame.draw.circle(surf, rune_dk, (cx, cy), 3)
+        elif map_id == "cyber":
+            # Vi mạch lục giác neon
+            pts = [(cx - 8, cy - 5), (cx, cy - 10), (cx + 8, cy - 5), (cx + 8, cy + 5), (cx, cy + 10), (cx - 8, cy + 5)]
+            pygame.draw.polygon(surf, rune_hi, pts, 3)
+            pygame.draw.rect(surf, rune_hi, (cx - 3, cy - 3, 6, 6))
+        else:  # void_core
+            # Con mắt thời không hư không
+            pygame.draw.polygon(surf, rune_hi, [(cx - 12, cy), (cx, cy - 8), (cx + 12, cy), (cx, cy + 8)])
+            pygame.draw.circle(surf, rune_dk, (cx, cy), 4)
+            pygame.draw.circle(surf, hi, (cx, cy), 2)
+
+        pygame.draw.rect(surf, ink, (0, 0, ts, ts), 2, border_radius=7)
 
     elif tile_type == TileType.USED_BLOCK:
-        pygame.draw.rect(surf, (108, 96, 98), (0, 0, ts, ts), border_radius=5)
-        pygame.draw.rect(surf, (142, 130, 134), (3, 3, ts - 6, 6), border_radius=2)
-        pygame.draw.rect(surf, ink, (0, 0, ts, ts), 2, border_radius=5)
-        for rx, ry in ((6, 6), (ts - 6, 6), (6, ts - 6), (ts - 6, ts - 6)):
-            pygame.draw.circle(surf, (56, 48, 54), (rx, ry), 2)
+        # Đá cổ vật đã khai mở (nứt phong hóa theo Biome, không còn đinh tán Mario)
+        stone = tuple(max(38, min(140, (c + 86) // 2)) for c in pal["fill_dark"])
+        stone_hi = tuple(min(175, c + 24) for c in stone)
+        pygame.draw.rect(surf, stone, (0, 0, ts, ts), border_radius=6)
+        pygame.draw.rect(surf, stone_hi, (3, 3, ts - 6, 6), border_radius=2)
+        # Vết nứt cổ vật đã mở ở giữa
+        pygame.draw.lines(surf, ink, False, [(10, 14), (20, 24), (28, 22), (38, 34)], 2)
+        pygame.draw.line(surf, ink, (24, 24), (16, 36), 2)
+        pygame.draw.rect(surf, ink, (0, 0, ts, ts), 2, border_radius=6)
 
     elif tile_type == TileType.SPIKES:
         # 3 mũi gai thép sắc bén nằm nửa dưới ô
@@ -524,10 +585,12 @@ class TileMap:
                     for gx in (8, 24, 38):
                         pygame.draw.line(screen, pal["top_hi"], (sx + gx, sy), (sx + gx + sway, sy - 4), 2)
 
-                # Hiệu ứng ánh kim nhẹ trên khối ? hoặc sóng dung nham
+                # Hiệu ứng ánh sáng nhịp thở pha lê Hổ Phách hoặc sóng dung nham
                 if tt in (TileType.QUESTION, TileType.QUESTION_MULTI):
-                    if int(time_sec * 4.0 + c) % 4 == 0:
-                        pygame.draw.rect(screen, (255, 252, 210), (sx + 4, sy + 4, ts - 8, 4), border_radius=2)
+                    phase = (int(time_sec * 5.0) + c) % 6
+                    if phase in (0, 1):
+                        glow_col = (255, 248, 192) if tt == TileType.QUESTION_MULTI else (255, 242, 168)
+                        pygame.draw.rect(screen, glow_col, (sx + 2, sy + 2, ts - 4, ts - 4), 2, border_radius=6)
                 elif tt == TileType.LAVA:
                     wave = int(round(math.sin(time_sec * 6.0 + c * 1.1) * 3))
                     pygame.draw.circle(screen, (255, 232, 110), (sx + ts // 2, sy + 10 + wave), 4)
@@ -810,11 +873,16 @@ class GoalFlagpole:
             if self.flag_y >= target - 1.0:
                 self.crossed = True
 
-    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+    def draw(
+        self,
+        screen: pygame.Surface,
+        camera_offset: tuple[int, int] = (0, 0),
+        locked_reason: str = "",
+    ) -> None:
         ox, oy = camera_offset
         sx = int(self.x - ox)
         gy = int(self.ground_y - oy)
-        if sx < -140 or sx > gs.SCREEN_WIDTH + 140:
+        if sx < -160 or sx > gs.SCREEN_WIDTH + 160:
             return
         top_y = gy - self.height
 
@@ -823,18 +891,34 @@ class GoalFlagpole:
         pygame.draw.rect(screen, (20, 18, 30), (sx - 20, gy - 20, 40, 20), 2, border_radius=4)
         pygame.draw.rect(screen, (235, 242, 255), (sx - 4, top_y, 8, self.height - 18))
         pygame.draw.rect(screen, (24, 22, 34), (sx - 4, top_y, 8, self.height - 18), 2)
-        # Quả cầu vàng đỉnh cột cờ
-        pygame.draw.circle(screen, (255, 218, 62), (sx, top_y), 12)
+        # Quả cầu vàng đỉnh cột cờ (đỏ nếu đang bị phong ấn chưa đủ nhiệm vụ!)
+        orb_col = (245, 72, 86) if locked_reason else (255, 218, 62)
+        pygame.draw.circle(screen, orb_col, (sx, top_y), 12)
         pygame.draw.circle(screen, (255, 252, 210), (sx - 3, top_y - 3), 4)
         pygame.draw.circle(screen, (24, 18, 28), (sx, top_y), 12, 2)
 
-        # Lá cờ kẻ ô trắng-vàng-đỏ nổi bật
+        # Lá cờ kẻ ô trắng-vàng-đỏ nổi bật (xám tối khi đang khóa nhiệm vụ)
         fy = int(self.flag_y - oy)
         wave = int(math.sin(self._anim * 6.5) * 4)
         pts = [(sx + 4, fy), (sx + 66, fy + 16 + wave), (sx + 4, fy + 38)]
-        pygame.draw.polygon(screen, (248, 62, 78), pts)
-        pygame.draw.polygon(screen, (255, 224, 72), [(sx + 8, fy + 8), (sx + 44, fy + 17 + wave // 2), (sx + 8, fy + 29)])
+        flag_main = (118, 102, 132) if locked_reason else (248, 62, 78)
+        flag_inner = (176, 158, 192) if locked_reason else (255, 224, 72)
+        pygame.draw.polygon(screen, flag_main, pts)
+        pygame.draw.polygon(screen, flag_inner, [(sx + 8, fy + 8), (sx + 44, fy + 17 + wave // 2), (sx + 8, fy + 29)])
         pygame.draw.polygon(screen, (20, 16, 28), pts, 2)
+
+        # Vòng phong ấn nhiệm vụ khi chưa đủ chỉ tiêu màn chơi
+        if locked_reason:
+            pulse = int(math.sin(self._anim * 8.0) * 3)
+            seal_r = pygame.Rect(sx - 28 - pulse // 2, gy - 140, 56 + pulse, 120)
+            pygame.draw.rect(screen, (255, 86, 98), seal_r, 3, border_radius=10)
+            f_lock = get_cached_font("vn", 15, bold=True)
+            lt = f_lock.render(locked_reason, True, (255, 232, 130))
+            bg = pygame.Rect(0, 0, lt.get_width() + 18, 28)
+            bg.center = (sx, top_y - 26)
+            pygame.draw.rect(screen, (36, 16, 28), bg, border_radius=8)
+            pygame.draw.rect(screen, (255, 88, 102), bg, 2, border_radius=8)
+            screen.blit(lt, lt.get_rect(center=bg.center))
 
         # Cổng lâu đài mini sau cột cờ tạo cảm giác về đích chuẩn Mario!
         cx = sx + 74

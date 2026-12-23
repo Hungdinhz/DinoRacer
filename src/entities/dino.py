@@ -27,6 +27,8 @@ class PlatformerInput:
     jump_held: bool = False       # Đang giữ nút nhảy
     jump_released: bool = False   # Vừa thả nút nhảy frame này
     down_pressed: bool = False    # Vừa nhấn Xuống frame này (để kích Ground Pound / Slide / Pipe)
+    dash_pressed: bool = False    # Vừa nhấn Lướt Gió (Shift / L / bấm đúp trái-phải)
+    dash_cooldown_sec: float = gs.PLAT_DASH_COOLDOWN
     speed_mult: float = 1.0       # Hệ số tốc độ từ Buff / Quicksand / Wind
     wind_vx: float = 0.0          # Lực gió đẩy ngang (Sa Mạc)
 
@@ -40,6 +42,7 @@ class PlatformerStepEvents:
     landed_from_pound: bool = False
     wall_jumped: bool = False
     double_jumped: bool = False
+    dashed: bool = False
     skidded: bool = False
     stepped_crumble: list = field(default_factory=list)
 
@@ -89,6 +92,12 @@ class Dino:
         self.drop_through_timer: float = 0.0
         self.sprint_charge: float = 0.0
         self.stomp_combo: int = 0
+        self.dash_timer: float = 0.0
+        self.dash_cooldown: float = 0.0
+        self.dash_max_cooldown: float = gs.PLAT_DASH_COOLDOWN
+        self.air_dash_used: bool = False
+        self.dash_dir: int = 1
+        self._dash_afterimages: list[tuple[float, float, int, float]] = []
         self.on_ice: bool = False
         self.conveyor_vx: float = 0.0
         self._down_tap_timer: float = 0.0
@@ -546,6 +555,52 @@ class Dino:
                 self._down_tap_timer = 0.0
             else:
                 self._down_tap_timer = 0.26
+
+        # Cập nhật hồi chiêu Lướt Gió (Dino Dash) & vệt bóng mờ
+        if self.dash_cooldown > 0.0:
+            self.dash_cooldown = max(0.0, self.dash_cooldown - dt)
+        if self.is_on_ground or self.is_wall_sliding:
+            self.air_dash_used = False
+        if self._dash_afterimages:
+            self._dash_afterimages = [
+                (ax, ay, af, t_rem - dt) for (ax, ay, af, t_rem) in self._dash_afterimages if t_rem - dt > 0.0
+            ]
+
+        # Kích hoạt Dino Dash / Air-Dash (Shift / L / bấm đúp Trái-Phải)
+        if inp.dash_pressed and self.dash_timer <= 0.0 and self.dash_cooldown <= 0.0 and not self.is_climbing:
+            can_dash = self.is_on_ground or (not self.air_dash_used)
+            if can_dash:
+                self.dash_dir = (1 if inp.move_x > 0 else (-1 if inp.move_x < 0 else self.facing))
+                self.facing = self.dash_dir
+                self.dash_timer = gs.PLAT_DASH_DURATION
+                self.dash_max_cooldown = max(0.75, float(inp.dash_cooldown_sec))
+                self.dash_cooldown = self.dash_max_cooldown
+                if not self.is_on_ground:
+                    self.air_dash_used = True
+                self.is_ground_pounding = False
+                self.is_wall_sliding = False
+                self.vel_x = gs.PLAT_DASH_SPEED * self.dash_dir
+                self.vel_y = 0.0
+                self._scale_x = 1.28
+                self._scale_y = 0.76
+                ev.dashed = True
+                if not self.silent:
+                    play_sound("double_jump", volume=0.72)
+
+        if self.dash_timer > 0.0:
+            self.dash_timer = max(0.0, self.dash_timer - dt)
+            self.vel_x = gs.PLAT_DASH_SPEED * self.dash_dir
+            self.vel_y = 0.0
+            self._dash_afterimages.append((self.x, self.y, self.facing, 0.20))
+            if len(self._dash_afterimages) > 8:
+                self._dash_afterimages.pop(0)
+            self._resolve_platformer_movement(
+                tilemap, moving_platforms or [], crumbling_platforms or [], warp_pipes or [], dt, ev, allow_oneway=True
+            )
+            if self.dash_timer <= 0.0:
+                self.vel_x = gs.PLAT_MAX_RUN_SPEED * 0.95 * self.dash_dir
+            self._update_platformer_anim_and_scale(dt)
+            return ev
 
         # Chế độ bay tự do 4 hướng (Astro Capy Cosmic Flight!)
         if self.flight_mode:
@@ -1118,6 +1173,18 @@ class Dino:
             sx = int(round(hb.centerx - sw * 0.5 - ox))
             sy = int(round(floor_y - 6 - oy))
             pygame.draw.ellipse(screen, (25, 22, 32), (sx, sy, sw, sh))
+
+        # Vẽ vệt bóng mờ sau lưng khi Lướt Gió (Dino Dash afterimages!)
+        if self._dash_afterimages:
+            base_fr = self._get_current_frame()
+            if base_fr is not None:
+                for ax, ay, af, rem in self._dash_afterimages:
+                    ghost = pygame.transform.flip(base_fr, (af < 0) != (self.facing < 0), False)
+                    ghost = ghost.copy()
+                    ghost.set_alpha(int(max(20, min(145, (rem / 0.20) * 145))))
+                    gx = int(round(ax + (self.width - ghost.get_width()) * 0.5 - ox))
+                    gy = int(round(ay + (self.height - ghost.get_height()) - oy))
+                    screen.blit(ghost, (gx, gy))
 
         if self.invuln_timer > 0.0 and int(self.invuln_timer * 18) % 2 == 0:
             return

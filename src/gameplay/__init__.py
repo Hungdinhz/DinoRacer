@@ -20,7 +20,6 @@ from src.gameplay.platformer_session import (
 from src.gameplay.versus_mode import (
     SingleLaneVersusSession,
     run_pve_mode,
-    run_pvp_mode,
 )
 
 __all__ = [
@@ -36,5 +35,4 @@ __all__ = [
     "run_platformer_endless",
     "run_platformer_time_attack",
     "run_pve_mode",
-    "run_pvp_mode",
 ]

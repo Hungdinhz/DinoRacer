@@ -25,13 +25,17 @@ from src.entities.dino import Dino, PlatformerInput
 from src.entities.enemies import FlyerEnemy, PlatformerEnemy, ShellEnemy
 from src.entities.hazards import (
     BouncePad,
+    CrusherPillar,
     FallingHazard,
     IceBoostPad,
+    LavaGeyser,
     LowGravityZone,
     QuicksandZone,
+    SawBlade,
     TimedLaserGrid,
     VoidPortal,
     WindGustController,
+    WindTunnelZone,
 )
 from src.entities.items import (
     Coin,
@@ -39,6 +43,7 @@ from src.entities.items import (
     DoubleJumpItem,
     EnergyOrbItem,
     FeverStarItem,
+    FossilRelicItem,
     HeartItem,
     Item,
     MagnetItem,
@@ -139,19 +144,51 @@ class PlatformerSession:
         )
         self.camera.snap_to(self.dino.x + self.dino.width * 0.5, self.dino.y + self.dino.height * 0.5, facing=1)
 
-        # Permanent Workshop Upgrades
-        self._upg_skill_charge_mult: float = 1.0 + 0.12 * profile.get_upgrade_level("skill_charge")
-        self._upg_boss_dmg_mult: float = 1.0 + 0.15 * profile.get_upgrade_level("boss_damage")
-        self._upg_buff_dur_mult: float = 1.0 + 0.10 * profile.get_upgrade_level("buff_duration")
-        self._upg_passive_magnet: float = 32.0 * profile.get_upgrade_level("coin_magnet")
-        self._upg_coin_bonus_mult: float = 1.0 + 0.10 * profile.get_upgrade_level("coin_bonus")
+        # Permanent Workshop Upgrades (12 mục + Mốc đặc quyền Lv.5) + Bộ Hóa Thạch Cổ Đại
+        fossil_b = profile.get_fossil_bonuses()
+        self._fossil_score_mult: float = float(fossil_b.get("score_mult", 1.0))
+        self._upg_skill_lv: int = profile.get_upgrade_level("skill_charge")
+        self._upg_skill_charge_mult: float = (1.0 + 0.08 * self._upg_skill_lv) * float(fossil_b.get("skill_charge_mult", 1.0))
+        self._upg_boss_lv: int = profile.get_upgrade_level("boss_damage")
+        self._upg_boss_dmg_mult: float = (1.0 + 0.15 * self._upg_boss_lv) * float(fossil_b.get("boss_dmg_mult", 1.0))
+        self._upg_buff_lv: int = profile.get_upgrade_level("buff_duration")
+        self._upg_buff_dur_mult: float = 1.0 + 0.12 * self._upg_buff_lv
+        self._upg_magnet_lv: int = profile.get_upgrade_level("coin_magnet")
+        self._upg_passive_magnet: float = 35.0 * self._upg_magnet_lv
+        self._upg_coin_lv: int = profile.get_upgrade_level("coin_bonus")
+        self._upg_coin_bonus_mult: float = (1.0 + 0.12 * self._upg_coin_lv) * float(fossil_b.get("coin_mult", 1.0))
+        self._upg_sword_lv: int = profile.get_upgrade_level("sword_mastery")
+        self._upg_stomp_lv: int = profile.get_upgrade_level("stomp_shockwave")
+        self._upg_armor_lv: int = profile.get_upgrade_level("armor_iframes")
+        self._upg_dash_lv: int = profile.get_upgrade_level("dash_agility")
+        self._upg_fever_lv: int = profile.get_upgrade_level("fever_mastery")
+        self._upg_relic_lv: int = profile.get_upgrade_level("relic_fortune")
+        self._upg_max_hp_lv: int = profile.get_upgrade_level("max_hp")
+
+        # Áp dụng đặc quyền khởi màn từ Xưởng Lv.5 & Bộ Hóa Thạch
+        self.dino.sword_charges += int(fossil_b.get("start_swords", 0))
+        if self._upg_armor_lv >= 5:
+            self.dino.has_shield = True
+            self.shield_timer = gs.SHIELD_BUFF_DURATION
+
+        self._dash_cooldown_sec: float = max(0.95, gs.PLAT_DASH_COOLDOWN - 0.17 * self._upg_dash_lv)
+        self._dash_speed_bonus: float = 1.0 + 0.03 * self._upg_dash_lv
+        self._sword_recharge_step: int = max(95, 190 - 18 * self._upg_sword_lv) if self._upg_sword_lv > 0 else 0
+        self._next_sword_recharge_score: int = self._sword_recharge_step
+        self._combo_shield_used: bool = False
+        self._free_boss_revive_used: bool = False
 
         self.skill = SkillController(
             skin,
             charge_mult=self._upg_skill_charge_mult,
             boss_dmg_mult=self._upg_boss_dmg_mult,
         )
-        self.fever = FeverController()
+        if self._upg_skill_lv >= 5:
+            self.skill.set_start_ratio(20.0)
+
+        fever_max = max(380.0, gs.FEVER_MAX - 12.0 * self._upg_fever_lv)
+        fever_dur = gs.FEVER_DURATION + 0.6 * self._upg_fever_lv + float(fossil_b.get("fever_dur_bonus", 0.0))
+        self.fever = FeverController(max_gauge=fever_max, duration=fever_dur)
         self.wind_gust = WindGustController()
 
         # Thực thể động dùng chung
@@ -187,6 +224,11 @@ class PlatformerSession:
         self.combo_count: int = 0
         self.combo_multiplier: int = 1
         self.max_combo: int = 1
+        self.style_points: float = 0.0
+        self._passed_enemy_ids: set[int] = set()
+        self._last_tap_dir: int = 0
+        self._last_tap_time: float = -10.0
+        self._flag_lock_toast_cd: float = 0.0
         self._last_milestone: int = 0
         self.distance_traveled: float = 0.0
         self._max_x_reached: float = self.dino.x
@@ -252,8 +294,43 @@ class PlatformerSession:
         pal = BIOME_TILE_PALETTES.get(self.map_id, BIOME_TILE_PALETTES["valley"])
         self.particle_pool.emit_brick_debris(cx, cy, pal["brick"])
 
-    def _add_score(self, points: int) -> None:
-        self.score += int(points)
+    def _get_style_rank(self) -> tuple[str, int]:
+        """Xếp hạng Phong Cách (D -> C -> B -> A -> S) & % thưởng điểm cộng thêm."""
+        sp = self.style_points
+        if sp >= 100.0:
+            return "S", 45
+        if sp >= 72.0:
+            return "A", 30
+        if sp >= 46.0:
+            return "B", 20
+        if sp >= 22.0:
+            return "C", 10
+        return "D", 0
+
+    def _add_style(self, amount: float) -> None:
+        self.style_points = min(130.0, self.style_points + float(amount))
+
+    def _add_score(self, points: int, charge_gauges: bool = True) -> None:
+        raw = max(0, int(points))
+        if raw <= 0:
+            return
+        _, bonus_pct = self._get_style_rank()
+        eff_mult = (1.0 + bonus_pct / 100.0) * self._fossil_score_mult
+        gained = max(1, int(round(raw * eff_mult)))
+        self.score += gained
+
+        # Nạp điểm thực tế vào FEVER (500 điểm) & Kỹ Năng (±250 điểm tùy nhân vật)!
+        if charge_gauges:
+            self.skill.add_energy(float(gained))
+            if self.fever.add_gauge(float(gained)):
+                self._trigger_fever_fx()
+
+        # Đặc quyền Kiếm Thuật (sword_mastery): tự hồi kiếm theo mốc điểm!
+        if self._sword_recharge_step > 0 and self.score >= self._next_sword_recharge_score:
+            self._next_sword_recharge_score += self._sword_recharge_step
+            self.dino.sword_charges = min(9, self.dino.sword_charges + 1)
+            self.floating_texts.append(FloatingText(self.dino.x, self.dino.y - 34, "+1 KIẾM!", (145, 232, 255)))
+
         milestone = (self.score // gs.MILESTONE_STEP) * gs.MILESTONE_STEP
         if milestone > self._last_milestone and milestone > 0:
             self._last_milestone = milestone
@@ -401,16 +478,25 @@ class PlatformerSession:
         slash_rect = self.dino.get_slash_rect()
         if slash_rect is None:
             return False
+        if self._upg_sword_lv > 0:
+            slash_rect = slash_rect.inflate(self._upg_sword_lv * 24, self._upg_sword_lv * 8)
         hit_any = False
+        dino_cx = self.dino.x + self.dino.width * 0.5
 
-        # Chém gục quái vật trong tầm kiếm
+        # Chém gục quái vật trong tầm kiếm (Kỵ Sĩ Khiên chặn chém trực diện!)
         for en in list(self.room.enemies):
             if en.alive and slash_rect.colliderect(en.get_rect()):
+                if self._upg_sword_lv < 5 and en.blocks_frontal_attack(dino_cx):
+                    self._spawn_burst(en.x + en.width * 0.5, en.y + 18, [(135, 232, 255), (255, 255, 255)], count=10)
+                    self.floating_texts.append(FloatingText(en.x - 10, en.y - 22, "CHẶN KHIÊN!", (145, 232, 255)))
+                    play_sound("block_bump", volume=0.75)
+                    hit_any = True
+                    continue
                 pts = en.on_killed_by_attack()
+                self._add_style(14.0)
                 self._add_score(pts)
                 self.obstacles_destroyed += 1
                 self._increment_combo(en.is_aerial)
-                self.skill.add_energy(gs.SKILL_DODGE_CHARGE)
                 self._spawn_burst(
                     en.x + en.width * 0.5, en.y + en.height * 0.5,
                     [(255, 220, 90), (255, 140, 50), (255, 255, 255)], count=14,
@@ -421,6 +507,7 @@ class PlatformerSession:
         for c, r, tt, _ in self.room.tilemap.query_solid_tiles(slash_rect):
             if tt == TileType.BRICK and self.room.tilemap.smash_brick_at(c, r):
                 self._spawn_brick_debris(c, r)
+                self._add_style(6.0)
                 self._add_score(4)
                 self.obstacles_destroyed += 1
                 play_sound("brick_break", volume=0.7)
@@ -432,12 +519,12 @@ class PlatformerSession:
                 continue
             if slash_rect.colliderect(bp.get_rect().inflate(20, 20)):
                 bp.alive = False
-                dmg = int(round(36 * self._upg_boss_dmg_mult))
+                dmg = int(round(44 * self._upg_boss_dmg_mult))
                 self.hero_projectiles.append(
                     HeroProjectile(
                         bp.x + bp.width * 0.5,
                         bp.y + bp.height * 0.5,
-                        vx=860.0 * self.dino.facing,
+                        vx=880.0 * self.dino.facing,
                         vy=0.0,
                         radius=18,
                         damage=dmg,
@@ -447,7 +534,11 @@ class PlatformerSession:
                         world_space=True,
                     )
                 )
-                self.skill.add_energy(18.0)
+                self._add_style(26.0)
+                self._add_score(16)
+                if self.fever.add_gauge(gs.FEVER_PARRY_GAIN):
+                    self._trigger_fever_fx()
+                self.skill.add_energy(gs.SKILL_NEAR_MISS_CHARGE)
                 self._spawn_burst(bp.x + bp.width * 0.5, bp.y + bp.height * 0.5, [(255, 235, 95), (255, 255, 255)], count=18)
                 self.floating_texts.append(FloatingText(bp.x, bp.y - 24, f"PARRY! +{dmg}", (255, 230, 80)))
                 play_sound("boss_hit", volume=0.7)
@@ -463,6 +554,17 @@ class PlatformerSession:
         self.dino.sword_charges -= 1
         self.dino.start_sword_slash()
         play_sound("sword_slash", volume=0.85)
+        # Đặc quyền Kiếm Thuật Lv.5: Phóng sóng kiếm xuyên phá tầm xa!
+        if self._upg_sword_lv >= 5:
+            sx = self.dino.x + (self.dino.width if self.dino.facing >= 0 else -12)
+            sy = self.dino.y + self.dino.height * 0.45
+            self.hero_projectiles.append(
+                HeroProjectile(
+                    sx, sy, vx=760.0 * self.dino.facing, vy=0.0,
+                    radius=16, damage=int(round(24 * self._upg_boss_dmg_mult)),
+                    color=(145, 235, 255), kind="sword_wave", pierce=True, world_space=True,
+                )
+            )
         return self._apply_active_sword_slash()
 
     def try_activate_skill(self) -> bool:
@@ -504,12 +606,16 @@ class PlatformerSession:
             self.floating_texts.append(FloatingText(ix - 24, iy - 24, "MAX HP +20", (255, 195, 120)))
 
     def _on_lethal_hit(self, source_obj=None) -> bool:
-        """Mất 1 Tim + bất tử ngắn; thua khi HP về 0."""
+        """Mất 1 Tim + bất tử ngắn (tăng theo Vảy Giáp); thua khi HP về 0."""
         self.hp = max(0, self.hp - 1)
         self.hits_taken += 1
-        self.dino.invuln_timer = gs.STORY_HIT_INVULN_SEC
-        self.combo_count = 0
-        self.combo_multiplier = 1
+        self.dino.invuln_timer = gs.STORY_HIT_INVULN_SEC + 0.25 * self._upg_armor_lv
+        self.style_points *= 0.45
+        if self._upg_buff_lv >= 5 and not self._combo_shield_used:
+            self._combo_shield_used = True
+        else:
+            self.combo_count = 0
+            self.combo_multiplier = 1
         self.shake_timer = 0.28
         self.flash_timer = 0.24
         play_sound("hit", volume=0.8)
@@ -567,7 +673,7 @@ class PlatformerSession:
         cy = float(hb.centery)
         r2 = radius * radius
         for it in self.room.items:
-            if not isinstance(it, Coin):
+            if not isinstance(it, Coin) and self._upg_magnet_lv < 5:
                 continue
             dx = cx - (it.x + it.width * 0.5)
             dy = cy - (it.y + it.height * 0.5)
@@ -597,6 +703,9 @@ class PlatformerSession:
                     if (passive.get("bonus_coin_chance", 0.0) > 0.0 and random.random() < float(passive["bonus_coin_chance"]))
                     else 0
                 )
+                # Mốc Lv.5 Kho Báu Cổ Đại: 15% cơ hội Xu Vàng x3!
+                if self._upg_coin_lv >= 5 and random.random() < 0.15:
+                    bonus_coin += 2
                 self._add_score(it.bonus_points * mult)
                 self.coins_earned += (1 + bonus_coin) * mult
                 self.skill.add_energy(gs.SKILL_COIN_CHARGE)
@@ -604,6 +713,15 @@ class PlatformerSession:
                     self._trigger_fever_fx()
                 self._spawn_burst(ix, iy, [(255, 215, 0), (255, 245, 140)], count=7, speed_scale=0.6)
                 play_sound("coin", volume=0.68)
+            elif isinstance(it, FossilRelicItem):
+                is_new = get_profile().collect_fossil(it.fossil_id)
+                self._add_style(28.0)
+                self._add_score(it.bonus_points)
+                self.coins_earned += 12 if is_new else 5
+                lbl = "HÓA THẠCH MỚI!" if is_new else "HÓA THẠCH +5 XU"
+                self._spawn_burst(ix, iy, [(255, 205, 65), (255, 142, 36), (255, 250, 205)], count=24, speed_scale=1.2)
+                self.floating_texts.append(FloatingText(ix - 56, iy - 32, lbl, (255, 224, 92)))
+                play_sound("achievement", volume=0.88)
             elif isinstance(it, Shield):
                 self.dino.has_shield = True
                 self.shield_timer = (gs.SHIELD_BUFF_DURATION + float(passive.get("shield_bonus_sec", 0.0))) * dur_mult
@@ -727,12 +845,15 @@ class PlatformerSession:
         dino_rect = self.dino.get_rect()
         dino_cx = dino_rect.centerx
 
-        # Checkpoint giữa màn
+        # Checkpoint giữa màn (Mốc Lv.5 Trái Tim Khủng Long: hồi +1 HP mỗi khi qua Checkpoint!)
         for chp in self.room.checkpoints:
             if not chp.activated and dino_rect.colliderect(chp.get_rect()):
                 chp.activated = True
                 self.checkpoint_reached = True
                 self.checkpoint_pos = (chp.x - self.dino.width * 0.5, chp.ground_y - self.dino.height)
+                if self._upg_max_hp_lv >= 5 and self.hp < self.max_hp:
+                    self.hp = min(self.max_hp, self.hp + 1)
+                    self.floating_texts.append(FloatingText(chp.x - 36, chp.ground_y - 142, "+1 HP CHECKPOINT!", (255, 118, 145)))
                 self._add_score(20)
                 self._spawn_burst(chp.x, chp.ground_y - 70, [(85, 245, 155), (255, 230, 85), (255, 255, 255)], count=22)
                 self.floating_texts.append(FloatingText(chp.x - 42, chp.ground_y - 115, t("float_checkpoint"), (95, 250, 165)))
@@ -768,6 +889,12 @@ class PlatformerSession:
             elif isinstance(hz, LowGravityZone):
                 if dino_rect.colliderect(hr):
                     in_low_grav = True
+            elif isinstance(hz, WindTunnelZone):
+                if dino_rect.colliderect(hr):
+                    self.dino.vel_y = max(hz.lift_vy, self.dino.vel_y - 1650.0 * dt)
+                    self.dino.is_on_ground = False
+                    self.dino.is_jumping = True
+                    self.dino.air_dash_used = False
             elif isinstance(hz, VoidPortal):
                 if not hz.triggered and dino_rect.colliderect(hr):
                     hz.triggered = True
@@ -856,15 +983,22 @@ class PlatformerSession:
                     )
                     play_sound("stomp", volume=0.75)
 
-        # Va chạm Dino với Quái
+        # Va chạm Dino với Quái + Ghi nhận né vượt an toàn cho nhiệm vụ dodge_obstacles / dodge_aerial!
         dino_rect = self.dino.get_rect()
         for en in list(self.room.enemies):
             if not en.alive or en.squashed_timer > 0.0:
                 continue
             er = en.get_rect()
+            oid_pass = id(en)
+            if oid_pass not in self._passed_enemy_ids and dino_rect.left > er.right + 16:
+                self._passed_enemy_ids.add(oid_pass)
+                self._increment_combo(en.is_aerial)
+                self._add_style(8.0)
+                self._add_score(5)
             # Near-miss kiểm tra cho quái gần sát
             if not self.fever.is_active and not self.skill.is_invincible and self.fever.check_near_miss(dino_rect, en):
-                self._add_score(5)
+                self._add_style(14.0)
+                self._add_score(6)
                 self.skill.add_energy(gs.SKILL_NEAR_MISS_CHARGE)
                 if self.fever.add_gauge(gs.FEVER_NEAR_MISS_GAIN):
                     self._trigger_fever_fx()
@@ -916,14 +1050,29 @@ class PlatformerSession:
                     self.enemies_stomped += 1
                     self.obstacles_destroyed += 1
                     self._increment_combo(en.is_aerial)
-                    total_pts = pts * min(4, self.dino.stomp_combo) * (2 if strong_stomp else 1)
+                    self._add_style(16.0)
+                    stomp_mult = 2 if (self._upg_stomp_lv >= 5 and self.dino.stomp_combo >= 2) else 1
+                    total_pts = pts * min(4, self.dino.stomp_combo) * (2 if strong_stomp else 1) * stomp_mult
                     self._add_score(total_pts)
                     if self.dino.stomp_combo >= 2:
                         self.coins_earned += self.dino.stomp_combo
-                    self.skill.add_energy(gs.SKILL_DODGE_CHARGE * 1.6)
-                    if self.fever.add_gauge(gs.FEVER_DODGE_GAIN * 1.8):
+                    # Sóng chấn động Dẫm Đầu (stomp_shockwave): hất gục quái kế bên!
+                    if self._upg_stomp_lv > 0:
+                        rad = 36 + 16 * self._upg_stomp_lv
+                        shock_r = er.inflate(rad * 2, rad)
+                        for near_en in list(self.room.enemies):
+                            if near_en is en or not near_en.alive or near_en.squashed_timer > 0.0:
+                                continue
+                            if shock_r.colliderect(near_en.get_rect()):
+                                spts = near_en.on_killed_by_attack()
+                                self.obstacles_destroyed += 1
+                                self._add_score(spts)
+                                self._spawn_burst(near_en.x + near_en.width * 0.5, near_en.y + 18, [(255, 200, 68), (255, 118, 52)], count=10)
+                    self.skill.add_energy(gs.SKILL_DODGE_CHARGE)
+                    if self.fever.add_gauge(gs.FEVER_DODGE_GAIN):
                         self._trigger_fever_fx()
                     self.dino.trigger_stomp_bounce(jump_held=inp.jump_held)
+                    self.dino.air_dash_used = False
                     lbl = f"{t('float_stomp')} x{self.dino.stomp_combo}!" if self.dino.stomp_combo > 1 else f"{t('float_stomp')} +{total_pts}"
                     self._spawn_burst(en.x + en.width * 0.5, er.top, [(255, 225, 75), (255, 255, 255)], count=14)
                     self.floating_texts.append(FloatingText(en.x - 10, er.top - 26, lbl, (255, 228, 75)))
@@ -949,8 +1098,10 @@ class PlatformerSession:
             if not bp.alive or not bp.is_active_hazard():
                 continue
             if dino_rect.colliderect(bp.get_rect()):
-                if self.fever.is_active or self.skill.is_invincible or self.skill.is_phantom_mode:
+                if self.fever.is_active or self.skill.is_invincible or self.skill.is_phantom_mode or (self._upg_dash_lv >= 5 and self.dino.dash_timer > 0.0):
                     bp.alive = False
+                    if self.fever.is_active and self._upg_fever_lv >= 5:
+                        self.coins_earned += 2
                     self._spawn_burst(bp.x, bp.y, [(255, 225, 85), (255, 255, 255)], count=10)
                     continue
                 if self.dino.invuln_timer <= 0.0:
@@ -1010,6 +1161,10 @@ class PlatformerSession:
         self.hero_projectiles = [p for p in self.hero_projectiles if p.alive]
 
     # ==================== VÒNG LẶP MÔ PHỎNG & HOÀN THÀNH ====================
+
+    def _can_grab_flagpole(self) -> tuple[bool, str]:
+        """Hook để StoryGameSession khóa Cột Cờ Đích khi chưa hoàn thành nhiệm vụ màn chơi!"""
+        return True, ""
 
     def _on_flagpole_victory(self) -> None:
         self._finalize_run(won=True, timeout=False)
@@ -1136,7 +1291,7 @@ class PlatformerSession:
                 self.dino.double_jump_enabled = False
 
         # Tính hệ số tốc độ cho Dino
-        spd_mult = 1.0
+        spd_mult = self._dash_speed_bonus
         if self.speed_timer > 0.0:
             spd_mult *= gs.SPEED_BUFF_MULTIPLIER
         if self.fever.is_active:
@@ -1148,8 +1303,14 @@ class PlatformerSession:
         if self._quicksand_slow:
             spd_mult *= 0.62
         inp.speed_mult = spd_mult
+        inp.dash_cooldown_sec = self._dash_cooldown_sec
         if self.wind_gust.active_timer > 0.0:
             inp.wind_vx = 180.0 * self.wind_gust.direction
+
+        if self.style_points > 0.0:
+            self.style_points = max(0.0, self.style_points - 4.2 * dt)
+        if self._flag_lock_toast_cd > 0.0:
+            self._flag_lock_toast_cd = max(0.0, self._flag_lock_toast_cd - dt)
 
         self._sim_tick += 1
         self.elapsed_time += dt
@@ -1195,6 +1356,9 @@ class PlatformerSession:
         if step_ev.double_jumped:
             self.double_jumps_used += 1
             self._spawn_burst(self.dino.x + 40, self.dino.y + self.dino.height - 6, [(120, 245, 255), (255, 255, 255)], count=12, speed_scale=0.65)
+        if step_ev.dashed:
+            self._add_style(10.0)
+            self._spawn_burst(self.dino.x + 40, self.dino.y + 44, [(95, 245, 195), (255, 255, 255), *self.dino.trail_colors], count=14, speed_scale=0.9)
         if step_ev.landed or step_ev.skidded:
             col = random.choice([self.map_cfg.dust_color, *self.dino.trail_colors])
             self.particle_pool.emit_dust(self.dino.x + 40, self.dino.y + self.dino.height - 4, color=col, vx_dir=-self.dino.facing, count=4)
@@ -1237,22 +1401,31 @@ class PlatformerSession:
         if self._update_enemies_and_combat(dt, inp):
             return
 
-        # Chạm Cột Cờ Về Đích Mario!
+        # Chạm Cột Cờ Về Đích (kiểm tra khóa nhiệm vụ nếu là màn Cốt Truyện!)
         if self.room.goal_flagpole is not None and not self.room.goal_flagpole.reached:
             flag = self.room.goal_flagpole
             if self.dino.get_rect().colliderect(flag.get_pole_rect()):
-                ratio = flag.trigger_grab(self.dino.y + self.dino.height * 0.5)
-                bonus_pts = int(round(30 + ratio * 90))
-                bonus_coins = int(round(8 + ratio * 18))
-                self._add_score(bonus_pts)
-                self.coins_earned += bonus_coins
-                self._flagpole_sliding = True
-                self._flagpole_done_timer = 0.65
-                lbl = t("float_top_flag") if ratio >= 0.85 else f"FLAG +{bonus_pts}!"
-                self._spawn_burst(flag.x, self.dino.y + 20, [(255, 220, 60), (95, 245, 165), (255, 85, 110)], count=36, speed_scale=1.35)
-                self.floating_texts.append(FloatingText(flag.x - 56, self.dino.y - 30, lbl, (255, 228, 75)))
-                play_sound("flagpole", volume=0.88)
-                return
+                can_win, lock_reason = self._can_grab_flagpole()
+                if not can_win:
+                    if self._flag_lock_toast_cd <= 0.0:
+                        self._flag_lock_toast_cd = 1.4
+                        self.floating_texts.append(
+                            FloatingText(flag.x - 86, self.dino.y - 36, lock_reason or "CHƯA ĐỦ NHIỆM VỤ!", (255, 118, 118))
+                        )
+                        play_sound("block_bump", volume=0.72)
+                else:
+                    ratio = flag.trigger_grab(self.dino.y + self.dino.height * 0.5)
+                    bonus_pts = int(round(30 + ratio * 90))
+                    bonus_coins = int(round(8 + ratio * 18))
+                    self._add_score(bonus_pts, charge_gauges=False)
+                    self.coins_earned += bonus_coins
+                    self._flagpole_sliding = True
+                    self._flagpole_done_timer = 0.65
+                    lbl = t("float_top_flag") if ratio >= 0.85 else f"FLAG +{bonus_pts}!"
+                    self._spawn_burst(flag.x, self.dino.y + 20, [(255, 220, 60), (95, 245, 165), (255, 85, 110)], count=36, speed_scale=1.35)
+                    self.floating_texts.append(FloatingText(flag.x - 56, self.dino.y - 30, lbl, (255, 228, 75)))
+                    play_sound("flagpole", volume=0.88)
+                    return
 
         # Hook mở rộng cho Story Boss Arena
         if self._update_extra(dt, inp):
@@ -1378,7 +1551,8 @@ class PlatformerSession:
         for chp in self.room.checkpoints:
             chp.draw(self.screen, cam_offset)
         if self.room.goal_flagpole is not None:
-            self.room.goal_flagpole.draw(self.screen, cam_offset)
+            can_win, lock_reason = self._can_grab_flagpole()
+            self.room.goal_flagpole.draw(self.screen, cam_offset, locked_reason=("" if can_win else lock_reason))
 
         dino_rect = self.dino.get_rect()
         for pipe in self.room.warp_pipes:
@@ -1432,6 +1606,7 @@ class PlatformerSession:
         else:
             extra = t(self.map_cfg.name_key)
 
+        s_rank, s_pct = self._get_style_rank()
         self.ui.draw_score(
             self.screen,
             score=self.score,
@@ -1439,6 +1614,8 @@ class PlatformerSession:
             coins_run=self.coins_earned,
             combo_mult=self.combo_multiplier,
             extra_line=extra,
+            style_rank=s_rank if self.style_points >= 18.0 else "",
+            style_bonus_pct=s_pct,
         )
         self.ui.draw_buffs(
             self.screen,
@@ -1474,10 +1651,14 @@ class PlatformerSession:
             skill_color=self.skill.skill_color,
             fever_gauge=self.fever.gauge,
             fever_active_ratio=(
-                self.fever.active_timer / max(0.01, gs.FEVER_DURATION)
+                self.fever.active_timer / max(0.01, self.fever.duration)
                 if self.fever.is_active
                 else 0.0
             ),
+            skill_max_energy=self.skill.max_energy,
+            fever_max_gauge=self.fever.max_gauge,
+            dash_cd=self.dino.dash_cooldown,
+            dash_max_cd=self._dash_cooldown_sec,
         )
         self._draw_extra_hud(mouse_pos=mouse_pos)
         self._draw_debug_hitboxes(cam_offset)
@@ -1541,6 +1722,7 @@ class PlatformerSession:
         jump_pressed: bool,
         jump_released: bool,
         down_pressed: bool,
+        dash_pressed: bool = False,
     ) -> PlatformerInput:
         keys = pygame.key.get_pressed()
         left = bool(keys[pygame.K_LEFT] or keys[pygame.K_a] or self.touch.is_left)
@@ -1558,10 +1740,12 @@ class PlatformerSession:
             jump_held=jump_held,
             jump_released=(jump_released or self.touch.jump_just_released),
             down_pressed=(down_pressed or self.touch.down_just_pressed),
+            dash_pressed=dash_pressed,
+            dash_cooldown_sec=self._dash_cooldown_sec,
         )
 
     async def run(self) -> str:
-        """Vòng lặp Solo Mario Platformer chuẩn async (Pygbag + Desktop + Mobile)."""
+        """Vòng lặp Solo DinoRacer Platformer chuẩn async (Pygbag + Desktop + Mobile)."""
         self.reset()
         running = True
 
@@ -1572,6 +1756,7 @@ class PlatformerSession:
             jump_pressed = False
             jump_released = False
             down_pressed = False
+            dash_pressed = False
 
             for event in pygame.event.get():
                 if self.dm.handle_window_event(event):
@@ -1670,9 +1855,19 @@ class PlatformerSession:
                         jump_pressed = True
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
                         down_pressed = True
+                    elif event.key in (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_l):
+                        dash_pressed = True
+                    elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+                        tap_dir = -1 if event.key in (pygame.K_LEFT, pygame.K_a) else 1
+                        if tap_dir == self._last_tap_dir and (self.elapsed_time - self._last_tap_time) <= 0.24:
+                            dash_pressed = True
+                            self._last_tap_time = -10.0
+                        else:
+                            self._last_tap_dir = tap_dir
+                            self._last_tap_time = self.elapsed_time
                     elif event.key in (pygame.K_t, pygame.K_j, pygame.K_f):
                         self.try_sword_slash()
-                    elif event.key in (pygame.K_q, pygame.K_e, pygame.K_LSHIFT, pygame.K_RSHIFT):
+                    elif event.key in (pygame.K_q, pygame.K_e):
                         self.try_activate_skill()
                     elif event.key in (pygame.K_p, pygame.K_ESCAPE):
                         self.paused = True
@@ -1688,7 +1883,7 @@ class PlatformerSession:
                 if self.touch.skill_just_pressed:
                     self.try_activate_skill()
 
-            inp = self._gather_input(jump_pressed, jump_released, down_pressed)
+            inp = self._gather_input(jump_pressed, jump_released, down_pressed, dash_pressed=dash_pressed)
             # Fixed-timestep 60Hz accumulator để vật lý deterministic
             from src.sim.constants import SIM_DT
             self._sim_accum = min(0.1, self._sim_accum + dt)
@@ -1703,6 +1898,8 @@ class PlatformerSession:
                     jump_held=inp.jump_held,
                     jump_released=False,
                     down_pressed=False,
+                    dash_pressed=False,
+                    dash_cooldown_sec=self._dash_cooldown_sec,
                 )
                 self._sim_accum = max(0.0, self._sim_accum - SIM_DT)
                 stepped = True

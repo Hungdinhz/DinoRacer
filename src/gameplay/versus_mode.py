@@ -22,7 +22,7 @@ import config.settings as gs
 from config.maps import get_map_config
 from src.core.display import get_display_manager, get_virtual_mouse_pos, map_event_pos, present_frame
 from src.core.i18n import t
-from src.core.resources import get_character_sheet, get_item_sprite, play_sound
+from src.core.resources import get_boss_sheet, get_character_sheet, get_enemy_sheet, get_item_sprite, load_image, play_sound
 from src.core.storage import get_profile, get_settings
 from src.core.utils import GO_DANGER, GO_GREEN, GO_RED, get_cached_font, get_overlay_surface
 from src.entities.level_tiles import BIOME_TILE_PALETTES, TileMap, TileType
@@ -265,30 +265,53 @@ def _draw_world_sim_scene(
             pygame.draw.circle(screen, (255, 224, 58), (sx, sy), 18)
             pygame.draw.circle(screen, (255, 250, 185), (sx, sy), 12, 2)
 
-    # 4. Enemies & Boss
+    # 4. Enemies & Boss (Real biome pixel-art sprites — ZERO colored rectangles!)
+    map_cfg = get_map_config(map_id)
     for en in sim.enemies:
         if not en.alive:
             continue
         ex, ey = int(round(en.x - ox)), int(round(en.y - oy))
         if ex < -80 or ex > gs.SCREEN_WIDTH + 80:
             continue
-        ec = (188, 98, 56) if en.kind == "walker" else ((72, 188, 86) if en.kind == "shell" else ((195, 65, 95) if en.kind == "spiky" else (120, 175, 245)))
         eh = en.height // 2 if en.squashed_timer > 0.0 else en.height
         ey_draw = ey + (en.height - eh)
-        pygame.draw.rect(screen, ec, (ex, ey_draw, en.width, eh), border_radius=8)
-        pygame.draw.rect(screen, (18, 14, 24), (ex, ey_draw, en.width, eh), 2, border_radius=8)
-        eye_x = ex + (en.width - 10 if en.facing > 0 else 10)
-        pygame.draw.circle(screen, (255, 255, 255), (eye_x, ey_draw + 12), 4)
-        pygame.draw.circle(screen, (0, 0, 0), (eye_x + en.facing, ey_draw + 12), 2)
+        if en.kind == "flyer" and map_cfg.aerial_frames:
+            f_idx = int(elapsed_time * 9.0) % len(map_cfg.aerial_frames)
+            f_img = load_image(map_cfg.aerial_frames[f_idx], (en.width, eh))
+            if f_img is not None:
+                if en.facing > 0:
+                    f_img = pygame.transform.flip(f_img, True, False)
+                screen.blit(f_img, (ex, ey_draw))
+                continue
+        sp_kind = "shell_idle" if (en.kind == "shell" and getattr(en, "shell_state", "walk") != "walk") else en.kind
+        frames = get_enemy_sheet(map_id, sp_kind, 2, en.width, eh, flip_x=(en.facing > 0))
+        if frames:
+            idx = int(elapsed_time * 7.0) % len(frames)
+            screen.blit(frames[idx], (ex, ey_draw))
+        else:
+            fallback_frames = get_enemy_sheet("valley", "walker", 2, en.width, eh, flip_x=(en.facing > 0))
+            if fallback_frames:
+                screen.blit(fallback_frames[0], (ex, ey_draw))
 
     if sim.boss is not None and sim.boss.alive:
         b = sim.boss
         br = pygame.Rect(int(round(b.x - ox)), int(round(b.y - oy)), b.width, b.height)
-        bcol = (245, 72, 62) if b.enraged else (142, 68, 225)
-        if b.hurt_timer > 0.0:
-            bcol = (255, 245, 200)
-        pygame.draw.rect(screen, bcol, br, border_radius=16)
-        pygame.draw.rect(screen, (20, 16, 28), br, 4, border_radius=16)
+        biome_boss_map = {
+            "valley": "storm_roc",
+            "desert": "pharaoh_scorp",
+            "volcano": "magma_wyrm",
+            "glacier": "frost_titan",
+            "cyber": "omega_99",
+            "void_core": "chrono_rex",
+        }
+        sprite_boss_id = biome_boss_map.get(map_id, "storm_roc")
+        b_frames = get_boss_sheet(sprite_boss_id, b.enraged, b.width, b.height, flip_x=(b.facing > 0))
+        if b_frames:
+            img = b_frames[int(elapsed_time * 7.0) % len(b_frames)]
+            if b.hurt_timer > 0.0:
+                img = img.copy()
+                img.fill((110, 110, 110, 0), special_flags=pygame.BLEND_RGBA_ADD)
+            screen.blit(img, br.topleft)
         # Boss HP bar at top center
         bw = 420
         bx = gs.SCREEN_WIDTH // 2 - bw // 2
@@ -664,14 +687,6 @@ async def run_pve_mode(
         bot_difficulty=diff,
         boss_coop=boss_coop,
     )
-    return await _run_local_session(session)
-
-
-async def run_pvp_mode(screen: pygame.Surface, same_obstacles: Optional[bool] = None) -> str:
-    """Single-lane Local 2P PvP: P1 (Arrows/Space/T/Q) vs P2 (WASD/F/E) in the same lane."""
-    s = get_settings()
-    map_id = "valley" if s.selected_map == "cycle" else s.selected_map
-    session = SingleLaneVersusSession(screen, mode="pvp", map_id=map_id)
     return await _run_local_session(session)
 
 

@@ -108,6 +108,8 @@ class HUDRenderer:
         coins_run: int = 0,
         combo_mult: int = 1,
         extra_line: Optional[str] = None,
+        style_rank: str = "",
+        style_bonus_pct: int = 0,
     ) -> None:
         panel = get_hud_bg_surface()
         screen.blit(panel, (16, 14))
@@ -122,12 +124,25 @@ class HUDRenderer:
         screen.blit(best_txt, (28, 52))
 
         y_cursor = 92
-        if combo_mult > 1:
-            combo_bg = get_overlay_surface(155, 32, (220, 115, 20, 210))
+        if combo_mult > 1 or style_rank in ("C", "B", "A", "S"):
+            rank_colors = {
+                "D": (140, 152, 178),
+                "C": (95, 220, 145),
+                "B": (88, 198, 255),
+                "A": (205, 115, 255),
+                "S": (255, 198, 55),
+            }
+            col = rank_colors.get(style_rank, (220, 115, 20))
+            badge_w = 212 if style_rank else 155
+            combo_bg = get_overlay_surface(badge_w, 32, (24, 22, 46, 215))
             screen.blit(combo_bg, (16, y_cursor))
-            pygame.draw.rect(screen, (255, 230, 110), (16, y_cursor, 155, 32), 2, border_radius=8)
-            ct = self.font_small.render(f"{t('combo')} x{combo_mult}", True, (255, 255, 255))
-            screen.blit(ct, (26, y_cursor + 3))
+            pygame.draw.rect(screen, col, (16, y_cursor, badge_w, 32), 2, border_radius=8)
+            if style_rank:
+                txt = f"RANK {style_rank} (+{style_bonus_pct}%) | x{combo_mult}"
+            else:
+                txt = f"{t('combo')} x{combo_mult}"
+            ct = self.font_tiny.render(txt, True, (255, 250, 235))
+            screen.blit(ct, (26, y_cursor + 6))
             y_cursor += 38
 
         if extra_line:
@@ -221,25 +236,30 @@ class HUDRenderer:
         skill_color: Tuple[int, int, int],
         fever_gauge: float,
         fever_active_ratio: float,
+        skill_max_energy: float = gs.SKILL_MAX_ENERGY,
+        fever_max_gauge: float = gs.FEVER_MAX,
+        dash_cd: float = 0.0,
+        dash_max_cd: float = gs.PLAT_DASH_COOLDOWN,
     ) -> None:
-        """Vẽ thanh Kỹ Năng Chủ Động (Q) & thanh FEVER trên khay nền tối gọn sắc nét, cực dễ đọc trên mọi map."""
-        bw, bh = 250, 20
+        """Vẽ thanh Kỹ Năng Chủ Động (Q, điểm riêng theo hero), FEVER (/500 điểm) và huy hiệu Lướt Gió (Shift)."""
+        bw, bh = 248, 20
         cx = self.width // 2
         sy = self.height - 38
 
-        # Khay nền tối mờ gọn gàng giúp chữ và thanh nổi 100% trên mọi gạch đường
-        dock_w = bw * 2 + 104
+        # Khay nền tối gọn sắc nét
+        dock_w = bw * 2 + 186
         dock_h = 56
         dock_x = cx - dock_w // 2
         dock_y = sy - 28
-        screen.blit(get_overlay_surface(dock_w, dock_h, (12, 16, 30, 215)), (dock_x, dock_y))
+        screen.blit(get_overlay_surface(dock_w, dock_h, (12, 16, 30, 218)), (dock_x, dock_y))
         pygame.draw.rect(screen, (78, 96, 138), (dock_x, dock_y, dock_w, dock_h), 1, border_radius=10)
 
-        # 1. Thanh Kỹ Năng Chủ Động (bên trái tâm)
-        sx = cx - bw - 16
-        ready = skill_energy >= gs.SKILL_MAX_ENERGY and skill_active_ratio <= 0.0
+        # 1. Thanh Kỹ Năng Chủ Động (bên trái)
+        sx = dock_x + 16
+        s_max = max(1.0, float(skill_max_energy))
+        ready = skill_energy >= s_max and skill_active_ratio <= 0.0
         active = skill_active_ratio > 0.0
-        ratio = skill_active_ratio if active else max(0.0, min(1.0, skill_energy / gs.SKILL_MAX_ENERGY))
+        ratio = skill_active_ratio if active else max(0.0, min(1.0, skill_energy / s_max))
         pygame.draw.rect(screen, (22, 28, 48), (sx, sy, bw, bh), border_radius=6)
         fill_w = max(0, int(bw * ratio))
         if fill_w > 0:
@@ -250,23 +270,40 @@ class HUDRenderer:
         lbl_str = (
             f"[Q] {skill_name} — {t('skill_ready_tag')}"
             if ready
-            else (f"{skill_name}!" if active else f"[Q] {skill_name} {int(ratio * 100)}%")
+            else (f"{skill_name}!" if active else f"[Q] {skill_name} {int(skill_energy)}/{int(s_max)}")
         )
         st = self.font_tiny.render(lbl_str, True, (255, 240, 155) if ready else (240, 245, 255))
+        if st.get_width() > bw + 14:
+            st = get_cached_font("vn", 14, bold=True).render(lbl_str, True, (255, 240, 155) if ready else (240, 245, 255))
         screen.blit(st, st.get_rect(center=(sx + bw // 2, sy - 12)))
 
-        # 2. Thanh FEVER Mode (bên phải tâm)
-        fx = cx + 16
+        # 2. Huy hiệu Lướt Gió (Dino Dash [Shift]) ở chính giữa
+        dx = sx + bw + 14
+        dw = 126
+        d_ready = dash_cd <= 0.01
+        d_ratio = 1.0 if d_ready else max(0.0, min(1.0, 1.0 - dash_cd / max(0.1, dash_max_cd)))
+        pygame.draw.rect(screen, (20, 32, 48), (dx, sy, dw, bh), border_radius=6)
+        if d_ratio > 0.0:
+            dcol = (85, 242, 185) if d_ready else (72, 158, 178)
+            pygame.draw.rect(screen, dcol, (dx, sy, max(4, int(dw * d_ratio)), bh), border_radius=6)
+        pygame.draw.rect(screen, (125, 250, 205) if d_ready else (98, 122, 156), (dx, sy, dw, bh), 2 if d_ready else 1, border_radius=6)
+        dlbl = "[Shift] LƯỚT!" if d_ready else f"Lướt {dash_cd:.1f}s"
+        dt_surf = get_cached_font("vn", 14, bold=True).render(dlbl, True, (145, 255, 215) if d_ready else (195, 215, 238))
+        screen.blit(dt_surf, dt_surf.get_rect(center=(dx + dw // 2, sy - 12)))
+
+        # 3. Thanh FEVER Mode (bên phải, 0..500 điểm)
+        fx = dx + dw + 14
         fy = sy
+        f_max = max(1.0, float(fever_max_gauge))
         f_active = fever_active_ratio > 0.0
-        f_ratio = fever_active_ratio if f_active else max(0.0, min(1.0, fever_gauge / gs.FEVER_MAX))
+        f_ratio = fever_active_ratio if f_active else max(0.0, min(1.0, fever_gauge / f_max))
         pygame.draw.rect(screen, (22, 28, 48), (fx, fy, bw, bh), border_radius=6)
         ffill = max(0, int(bw * f_ratio))
         if ffill > 0:
             fcol = (255, 95, 195) if f_active else (255, 175, 45)
             pygame.draw.rect(screen, fcol, (fx, fy, ffill, bh), border_radius=6)
         pygame.draw.rect(screen, (255, 215, 85) if f_active else (120, 140, 185), (fx, fy, bw, bh), 2 if f_active else 1, border_radius=6)
-        flbl = t("fever_active_tag") if f_active else f"FEVER {int(f_ratio * 100)}%"
+        flbl = t("fever_active_tag") if f_active else f"FEVER {int(fever_gauge)}/{int(f_max)}"
         ft = self.font_tiny.render(flbl, True, (255, 230, 110) if f_active else (240, 242, 255))
         screen.blit(ft, ft.get_rect(center=(fx + bw // 2, fy - 12)))
 
@@ -284,9 +321,9 @@ class HUDRenderer:
         bar_color: Tuple[int, int, int] = (80, 225, 145),
     ) -> None:
         """HUD riêng cho Chế Độ Cốt Truyện: khay Tim HP rõ nét, thanh tiến độ điểm / thanh máu Boss có nền tương phản cao."""
-        # Khay Tim HP ngay dưới bảng điểm (trái)
+        # Khay Tim HP ngay dưới bảng điểm (trái — chừa khoảng thoáng cho huy hiệu Style Rank + Map)
         hx = 18
-        hy = 160
+        hy = 172
         hp_w = max(108, max_hp * 28 + 18)
         pygame.draw.rect(screen, (16, 20, 38), (hx, hy, hp_w, 34), border_radius=8)
         pygame.draw.rect(screen, (235, 82, 108), (hx, hy, hp_w, 34), 2, border_radius=8)

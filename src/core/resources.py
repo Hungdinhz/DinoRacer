@@ -30,6 +30,7 @@ ITEM_FILES: dict[str, str] = {
     "energy_orb": "energy_orb.png",
     "heart": "heart.png",
     "fever_star": "fever_star.png",
+    "fossil": "fossil.png",
 }
 
 
@@ -135,6 +136,26 @@ def get_hazard_sprite(name: str, scale=None) -> pygame.Surface | None:
     return load_image(f"hazards/{name}.png", scale=scale)
 
 
+def get_enemy_sheet(
+    map_id: str,
+    kind: str,
+    num_frames: int,
+    target_w: int,
+    target_h: int,
+    flip_x: bool = False,
+) -> list[pygame.Surface]:
+    """Tải sprite sheet pixel-art quái theo Biome trong assets/images/enemies/<map_id>/<kind>.png."""
+    frames = get_sheet(f"enemies/{map_id}/{kind}.png", num_frames, target_w, target_h, flip_x=flip_x)
+    if not frames and map_id != "valley":
+        frames = get_sheet(f"enemies/valley/{kind}.png", num_frames, target_w, target_h, flip_x=flip_x)
+    return frames
+
+
+def get_upgrade_icon(upgrade_id: str, scale: tuple[int, int] = (36, 36)) -> pygame.Surface | None:
+    """Tải icon pixel-art cho Xưởng Nâng Cấp từ assets/images/ui/upgrades/<upgrade_id>.png."""
+    return load_image(f"ui/upgrades/{upgrade_id}.png", scale=scale)
+
+
 def get_surface_mask(surface: pygame.Surface | None) -> pygame.mask.Mask | None:
     """Cache pygame.mask.Mask theo id(surface) để không tính lại mỗi frame."""
     if surface is None:
@@ -189,6 +210,7 @@ def preload_item_sprites() -> None:
         ("energy_orb", "items/energy_orb.png", (ENERGY_ORB_WIDTH, ENERGY_ORB_HEIGHT)),
         ("heart", "items/heart.png", (HEART_ITEM_WIDTH, HEART_ITEM_HEIGHT)),
         ("fever_star", "items/fever_star.png", (FEVER_STAR_WIDTH, FEVER_STAR_HEIGHT)),
+        ("fossil", "items/fossil.png", (44, 44)),
     ]
     for key, path, size in paths_sizes:
         _item_sprites[key] = load_image(path, size)

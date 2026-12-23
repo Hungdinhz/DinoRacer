@@ -279,7 +279,7 @@ class TestMarioPlatformerEngine(HeadlessGameTestCase):
             sess.show_tutorial = False
             for direction in (1, -1):
                 sess.dino.facing = direction
-                sess.skill.energy = gs.SKILL_MAX_ENERGY
+                sess.skill.energy = sess.skill.max_energy
                 sess.skill.active_timer = 0.0
                 self.assertTrue(sess.try_activate_skill(), f"Skill failed for {entry['id']} facing={direction}")
                 for _ in range(10):

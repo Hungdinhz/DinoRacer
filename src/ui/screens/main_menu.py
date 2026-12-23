@@ -23,8 +23,6 @@ def get_main_entries() -> list[tuple[str, str]]:
         ("workshop_menu", "workshop"),
         ("daily_quests_menu", "quests"),
         ("skins_shop", "shop"),
-        ("pve_ai", "pve"),
-        ("pvp_local", "pvp"),
         ("online_lobby", "online"),
         ("achievements", "achievements"),
         ("stats", "stats"),

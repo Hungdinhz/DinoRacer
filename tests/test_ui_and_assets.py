@@ -54,8 +54,8 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
             MenuRouter.STATE_WORKSHOP,
             MenuRouter.STATE_QUESTS,
             MenuRouter.STATE_SOLO,
-            MenuRouter.STATE_AI_SELECT,
-            MenuRouter.STATE_PVP_SETUP,
+            MenuRouter.STATE_ONLINE_LOBBY,
+            MenuRouter.STATE_PROFILE,
             MenuRouter.STATE_SHOP,
             MenuRouter.STATE_ACHIEVEMENTS,
             MenuRouter.STATE_STATS,
@@ -140,7 +140,7 @@ class TestUIAndAssetsIntegrity(HeadlessGameTestCase):
                 self.assertIsNotNone(load_image(af), f"Missing aerial frame '{af}'")
 
         # 3. All 12 snake_case pixel-art items exist, load cleanly & are compact (< 16KB each!)
-        self.assertEqual(len(ITEM_FILES), 12)
+        self.assertEqual(len(ITEM_FILES), 13)
         items_dir = get_resource_path("assets", "images", "items")
         disk_names = {p.name for p in items_dir.iterdir() if p.is_file()}
         for key, fname in ITEM_FILES.items():

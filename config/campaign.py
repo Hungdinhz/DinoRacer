@@ -32,15 +32,15 @@ class StageModifiers:
     hp_override: int | None = None     # Ghi đè số Tim tối đa (vd 2 cho sudden_death)
     start_shield: bool = False         # Bắt đầu có sẵn Khiên bảo vệ
     start_swords: int = 0              # Số Kiếm mở màn cộng thêm
-    start_skill_energy: float = 35.0   # Năng lượng Skill mở màn (0..100)
+    start_skill_energy: float = 0.0    # Tỷ lệ % năng lượng Skill mở màn (0..100 -> quy đổi theo điểm Skill hero)
     fever_gain_mult: float = 1.0       # Hệ số tốc độ nạp thanh FEVER
     gap_mult: float = 1.0              # Giãn khoảng cách vật cản an toàn (cho turbo_run)
     night_mode: bool = False           # Hiệu ứng màn đêm có đèn pha chiếu sáng phía trước
     is_mini_boss: bool = False         # True cho Mini-Boss giữa chương (X-5)
-    boss_hp_scale: float = 1.0         # 0.56 cho Mini-Boss X-5, 1.0 cho Boss X-10
-    boss_single_phase: bool = False    # Mini-Boss 1 phase nhanh gọn
-    # Tham số thiết kế màn chơi Mario 2D Action-Platformer
-    course_chunks: int = 5             # Số phân đoạn chunk thiết kế thủ công trong màn
+    boss_hp_scale: float = 1.0         # 0.58 cho Mini-Boss X-5, 1.0 cho Boss X-10
+    boss_single_phase: bool = False    # Mini-Boss 2 phase, Boss Cuối 3 phase!
+    # Tham số thiết kế màn chơi DinoRacer 2D Action-Platformer (9-13 chunk dài & nhiều cao trào)
+    course_chunks: int = 9             # Số phân đoạn chunk thiết kế thủ công trong màn
     has_secret_pipe: bool = True       # Có ống Warp Pipe dẫn vào phòng thưởng bí mật
     auto_scroll_speed: float = 0.0     # > 0 cho màn rượt đuổi auto-scroll (turbo_run)
     vertical_focus: bool = False       # Ưu tiên leo tháp, thang & bật tường (sky_raid)
@@ -107,66 +107,66 @@ BOSS_CATALOG: dict[str, BossSpec] = {
         name_key="boss_storm_roc",
         title_key="boss_storm_roc_title",
         map_id="valley",
-        max_hp=160,
+        max_hp=320,
         accent_color=(115, 225, 145),
-        attack_interval=2.55,
-        enraged_interval=1.88,
-        pattern_kinds=("high_bolt", "low_wave", "swoop"),
+        attack_interval=2.10,
+        enraged_interval=1.52,
+        pattern_kinds=("fan_barrage", "swoop", "charge_dash", "low_wave", "summon_minions"),
     ),
     "pharaoh_scorp": BossSpec(
         id="pharaoh_scorp",
         name_key="boss_pharaoh_scorp",
         title_key="boss_pharaoh_scorp_title",
         map_id="desert",
-        max_hp=210,
+        max_hp=420,
         accent_color=(248, 188, 72),
-        attack_interval=2.42,
-        enraged_interval=1.74,
-        pattern_kinds=("low_wave", "high_bolt", "low_wave"),
+        attack_interval=1.98,
+        enraged_interval=1.44,
+        pattern_kinds=("ground_slam", "fan_barrage", "charge_dash", "high_bolt", "summon_minions"),
     ),
     "magma_wyrm": BossSpec(
         id="magma_wyrm",
         name_key="boss_magma_wyrm",
         title_key="boss_magma_wyrm_title",
         map_id="volcano",
-        max_hp=270,
+        max_hp=540,
         accent_color=(255, 102, 48),
-        attack_interval=2.28,
-        enraged_interval=1.64,
-        pattern_kinds=("meteor_rain", "low_wave", "high_bolt"),
+        attack_interval=1.88,
+        enraged_interval=1.35,
+        pattern_kinds=("meteor_rain", "ground_slam", "fan_barrage", "charge_dash", "summon_minions"),
     ),
     "frost_titan": BossSpec(
         id="frost_titan",
         name_key="boss_frost_titan",
         title_key="boss_frost_titan_title",
         map_id="glacier",
-        max_hp=330,
+        max_hp=660,
         accent_color=(115, 225, 255),
-        attack_interval=2.18,
-        enraged_interval=1.56,
-        pattern_kinds=("meteor_rain", "low_wave", "laser_sweep"),
+        attack_interval=1.80,
+        enraged_interval=1.28,
+        pattern_kinds=("meteor_rain", "laser_sweep", "ground_slam", "fan_barrage", "summon_minions"),
     ),
     "omega_99": BossSpec(
         id="omega_99",
         name_key="boss_omega_99",
         title_key="boss_omega_99_title",
         map_id="cyber",
-        max_hp=410,
+        max_hp=820,
         accent_color=(195, 95, 255),
-        attack_interval=2.04,
-        enraged_interval=1.46,
-        pattern_kinds=("laser_sweep", "high_bolt", "swoop"),
+        attack_interval=1.70,
+        enraged_interval=1.22,
+        pattern_kinds=("cross_laser", "fan_barrage", "charge_dash", "laser_sweep", "summon_minions"),
     ),
     "chrono_rex": BossSpec(
         id="chrono_rex",
         name_key="boss_chrono_rex",
         title_key="boss_chrono_rex_title",
         map_id="void_core",
-        max_hp=520,
+        max_hp=1050,
         accent_color=(255, 200, 70),
-        attack_interval=1.90,
-        enraged_interval=1.35,
-        pattern_kinds=("laser_sweep", "meteor_rain", "low_wave", "swoop"),
+        attack_interval=1.60,
+        enraged_interval=1.12,
+        pattern_kinds=("cross_laser", "meteor_rain", "charge_dash", "ground_slam", "fan_barrage", "summon_minions"),
         size=(156, 156),
     ),
 }
@@ -240,158 +240,158 @@ def _build_all_stages() -> tuple[StageConfig, ...]:
 
             if arch == "sprint":
                 obj_type = "score"
-                target = 140 + c_idx * 75
-                star2_type, star2_target = "coins", 10 + c_idx * 3
+                target = 220 + c_idx * 90
+                star2_type, star2_target = "coins", 16 + c_idx * 4
                 mods = StageModifiers(
-                    course_chunks=5 + (c_idx // 2),
+                    course_chunks=9 + (c_idx // 2),
                     has_secret_pipe=True,
-                    enemy_density=0.95 + c_idx * 0.08,
+                    enemy_density=1.0 + c_idx * 0.08,
                 )
             elif arch == "coin_rush":
                 obj_type = "collect_coins"
-                target = 24 + c_idx * 8
+                target = 30 + c_idx * 10
                 star2_type, star2_target = "skills_used", 1 + (c_idx // 3)
                 mods = StageModifiers(
-                    coin_rate_mult=2.25,
+                    coin_rate_mult=2.3,
                     powerup_bias=("magnet", "x2", "double_jump"),
-                    course_chunks=5 + (c_idx // 3),
+                    course_chunks=9 + (c_idx // 2),
                     has_secret_pipe=True,
-                    enemy_density=0.85,
+                    enemy_density=0.95,
                 )
             elif arch == "sky_raid":
                 obj_type = "dodge_aerial"
-                target = 11 + c_idx * 3
+                target = 10 + c_idx * 3
                 star2_type, star2_target = "near_miss", 2 + (c_idx // 2)
                 haz_rate = 0.14
                 mods = StageModifiers(
                     aerial_bias=0.78,
                     powerup_bias=("shield", "slowmo"),
-                    course_chunks=5 + (c_idx // 2),
+                    course_chunks=9 + (c_idx // 2),
                     has_secret_pipe=True,
                     vertical_focus=True,
-                    enemy_density=1.1,
+                    enemy_density=1.15,
                 )
             elif arch == "slash_arena":
                 obj_type = "destroy_obstacles"
-                target = 8 + c_idx * 3
-                star2_type, star2_target = "skills_used", 2
+                target = 12 + c_idx * 4
+                star2_type, star2_target = "skills_used", 1 + (c_idx // 3)
                 haz_rate = 0.16
                 mods = StageModifiers(
                     powerup_bias=("sword", "energy_orb", "sword"),
                     start_swords=3,
-                    start_skill_energy=100.0,
-                    course_chunks=5 + (c_idx // 3),
+                    start_skill_energy=40.0,
+                    course_chunks=9 + (c_idx // 2),
                     has_secret_pipe=True,
-                    enemy_density=1.45,
+                    enemy_density=1.5,
                 )
             elif arch == "mini_boss":
                 obj_type = "mini_boss"
                 boss_id = ch.boss_id
-                mini_hp = max(80, int(round(bspec.max_hp * 0.56)))
+                mini_hp = max(160, int(round(bspec.max_hp * 0.58)))
                 target = mini_hp
-                star2_type, star2_target = "boss_fast", 42 + c_idx * 5
-                base_coins = 85 + c_idx * 36
-                base_gems = 8 + c_idx * 3
+                star2_type, star2_target = "boss_fast", 58 + c_idx * 7
+                base_coins = 95 + c_idx * 40
+                base_gems = 9 + c_idx * 3
                 haz_rate = 0.14
                 mods = StageModifiers(
                     is_mini_boss=True,
-                    boss_hp_scale=0.56,
-                    boss_single_phase=True,
+                    boss_hp_scale=0.58,
+                    boss_single_phase=False,
                     start_swords=2,
-                    start_skill_energy=65.0,
+                    start_skill_energy=30.0,
                     course_chunks=1,
                     has_secret_pipe=False,
                     enemy_density=0.0,
                 )
             elif arch == "time_rush":
                 obj_type = "score"
-                target = 165 + c_idx * 70
-                t_lim = float(65 + c_idx * 5)  # 65s -> 90s vừa đủ khám phá tốc độ cao
-                star2_type, star2_target = "time_left", 12
+                target = 240 + c_idx * 85
+                t_lim = float(98 + c_idx * 8)  # 98s -> 138s cho hành trình dài 10-12 chunk
+                star2_type, star2_target = "time_left", 16
                 spd = round(spd * 1.05, 3)
                 mods = StageModifiers(
                     time_limit_sec=t_lim,
                     powerup_bias=("x2", "speed", "energy_orb"),
-                    course_chunks=5 + (c_idx // 3),
+                    course_chunks=10 + (c_idx // 2),
                     has_secret_pipe=False,
-                    enemy_density=1.0,
+                    enemy_density=1.05,
                 )
             elif arch == "hazard_gauntlet":
                 obj_type = "dodge_obstacles"
-                target = 18 + c_idx * 4
-                star2_type, star2_target = "coins", 12 + c_idx * 3
+                target = 16 + c_idx * 4
+                star2_type, star2_target = "coins", 16 + c_idx * 4
                 haz_rate = 0.62
                 mods = StageModifiers(
                     powerup_bias=("shield", "double_jump", "slowmo"),
-                    course_chunks=6 + (c_idx // 3),
+                    course_chunks=10 + (c_idx // 2),
                     has_secret_pipe=True,
-                    enemy_density=1.15,
+                    enemy_density=1.2,
                 )
             elif arch == "fever_storm":
                 obj_type = "fever_trigger"
-                target = 1 if c <= 2 else 2
+                target = 1 if c <= 3 else 2
                 star2_type, star2_target = "near_miss", 3 + (c_idx // 2)
                 mods = StageModifiers(
-                    fever_gain_mult=1.65,
+                    fever_gain_mult=1.70,
                     powerup_bias=("fever_star", "magnet", "fever_star"),
-                    course_chunks=5 + (c_idx // 2),
+                    course_chunks=10 + (c_idx // 2),
                     has_secret_pipe=True,
-                    enemy_density=1.4,
+                    enemy_density=1.45,
                 )
             elif arch == "turbo_run":
                 obj_type = "score"
-                target = 210 + c_idx * 80
+                target = 260 + c_idx * 90
                 star2_type, star2_target = "near_miss", 2 + (c_idx // 2)
-                spd = round(spd * 1.18, 3)
+                spd = round(spd * 1.16, 3)
                 haz_rate = 0.20
                 mods = StageModifiers(
                     gap_mult=1.24,
                     powerup_bias=("shield", "slowmo", "x2"),
-                    course_chunks=6,
+                    course_chunks=10 + (c_idx // 3),
                     has_secret_pipe=False,
                     auto_scroll_speed=155.0 + c_idx * 14.0,
-                    enemy_density=1.1,
+                    enemy_density=1.15,
                 )
             elif arch == "night_raid":
                 obj_type = "score"
-                target = 175 + c_idx * 70
-                star2_type, star2_target = "coins", 12 + c_idx * 3
+                target = 240 + c_idx * 85
+                star2_type, star2_target = "coins", 16 + c_idx * 4
                 haz_rate = 0.24
                 mods = StageModifiers(
                     night_mode=True,
                     powerup_bias=("shield", "magnet", "energy_orb"),
-                    course_chunks=5 + (c_idx // 2),
+                    course_chunks=10 + (c_idx // 2),
                     has_secret_pipe=True,
-                    enemy_density=1.15,
+                    enemy_density=1.2,
                 )
             elif arch == "sudden_death":
                 obj_type = "score"
-                target = 185 + c_idx * 72
+                target = 250 + c_idx * 90
                 star2_type, star2_target = "skills_used", 1 + (c_idx // 3)
-                base_coins = int(round(base_coins * 1.75))
-                base_gems = 6 + c_idx * 2
+                base_coins = int(round(base_coins * 1.85))
+                base_gems = 7 + c_idx * 2
                 mods = StageModifiers(
                     hp_override=2 if c <= 4 else 1,
                     start_shield=True,
                     start_swords=1,
                     powerup_bias=("shield", "sword", "slowmo"),
-                    course_chunks=5 + (c_idx // 2),
+                    course_chunks=10 + (c_idx // 2),
                     has_secret_pipe=True,
-                    enemy_density=1.25,
+                    enemy_density=1.3,
                 )
             else:  # chapter_boss (Màn X-10!)
                 obj_type = "boss"
                 boss_id = ch.boss_id
                 target = bspec.max_hp
-                star2_type, star2_target = "boss_fast", 65 + c_idx * 6
-                base_coins = 150 + c_idx * 85
-                base_gems = 18 + c_idx * 12
+                star2_type, star2_target = "boss_fast", 95 + c_idx * 10
+                base_coins = 180 + c_idx * 95
+                base_gems = 20 + c_idx * 12
                 haz_rate = 0.18
                 if sid == "6-10":
                     unlock_skin = "cosmic_rex"
                 mods = StageModifiers(
                     start_swords=2,
-                    start_skill_energy=50.0,
+                    start_skill_energy=25.0,
                     course_chunks=1,
                     has_secret_pipe=False,
                     enemy_density=0.0,

@@ -15,7 +15,7 @@ import pygame
 
 import config.settings as gs
 from config.maps import get_map_config
-from src.core.resources import load_image
+from src.core.resources import get_enemy_sheet, load_image
 from src.entities.level_tiles import TileMap
 from src.entities.projectiles import BossProjectile
 
@@ -99,6 +99,10 @@ class PlatformerEnemy:
         return self.alive and self.squashed_timer <= 0.0
 
     def is_sliding_shell(self) -> bool:
+        return False
+
+    def blocks_frontal_attack(self, attacker_x: float) -> bool:
+        """True nếu quái chặn đòn chém chính diện (vd: ShieldGuardEnemy)."""
         return False
 
     def on_stomped(self, strong: bool = False) -> tuple[bool, int]:
@@ -212,40 +216,20 @@ class WalkerEnemy(PlatformerEnemy):
 
     def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
         ox, oy = camera_offset
-        sx, sy = int(self.x - ox), int(self.y - oy)
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
         if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
             return
-        body_col, accent = _BIOME_ENEMY_COLORS.get(self.map_id, _BIOME_ENEMY_COLORS["valley"])
-        ink = (20, 14, 28)
-
-        if self.squashed_timer > 0.0:
-            r = pygame.Rect(sx - 4, sy + self.height - 14, self.width + 8, 14)
-            pygame.draw.ellipse(screen, body_col, r)
-            pygame.draw.ellipse(screen, ink, r, 2)
+        frames = get_enemy_sheet(self.map_id, "walker", 2, self.width, self.height, flip_x=(self.facing > 0))
+        if frames:
+            if self.squashed_timer > 0.0:
+                sq = pygame.transform.scale(frames[0], (self.width + 6, max(12, self.height // 3)))
+                screen.blit(sq, (sx - 3, sy + self.height - sq.get_height()))
+                return
+            idx = int(self._anim * 6.5) % len(frames)
+            screen.blit(frames[idx], (sx, sy))
             return
-
-        step_bob = int(abs(math.sin(self._anim * 10.0)) * 3)
-        # Chân bước lạch bạch
-        leg_off = int(math.sin(self._anim * 12.0) * 4)
-        pygame.draw.ellipse(screen, (52, 34, 42), (sx + 6 + leg_off, sy + self.height - 10, 12, 10))
-        pygame.draw.ellipse(screen, (52, 34, 42), (sx + self.width - 18 - leg_off, sy + self.height - 10, 12, 10))
-
-        # Thân mũ nấm / bọ sắc nét
-        body_r = pygame.Rect(sx + 2, sy + 2 - step_bob, self.width - 4, self.height - 8)
-        pygame.draw.ellipse(screen, body_col, body_r)
-        pygame.draw.ellipse(screen, accent, (body_r.x + 6, body_r.y + 4, body_r.width - 12, 10))
-        pygame.draw.ellipse(screen, ink, body_r, 2)
-
-        # Đôi mắt cau có hướng theo chiều đi
-        eye_shift = 4 if self.facing > 0 else -4
-        cx = sx + self.width // 2 + eye_shift
-        ey = sy + 16 - step_bob
-        for ex in (cx - 7, cx + 5):
-            pygame.draw.rect(screen, (255, 255, 255), (ex - 3, ey - 4, 7, 9), border_radius=2)
-            pygame.draw.rect(screen, ink, (ex - 1 + (1 if self.facing > 0 else -1), ey - 1, 3, 5))
-        # Lông mày sắc cạnh
-        pygame.draw.line(screen, ink, (cx - 11, ey - 6), (cx - 2, ey - 3), 2)
-        pygame.draw.line(screen, ink, (cx + 10, ey - 6), (cx + 1, ey - 3), 2)
+        body_col, _ = _BIOME_ENEMY_COLORS.get(self.map_id, _BIOME_ENEMY_COLORS["valley"])
+        pygame.draw.ellipse(screen, body_col, (sx, sy, self.width, self.height))
 
 
 class ShellEnemy(PlatformerEnemy):
@@ -318,39 +302,22 @@ class ShellEnemy(PlatformerEnemy):
 
     def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
         ox, oy = camera_offset
-        sx, sy = int(self.x - ox), int(self.y - oy)
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
         if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
             return
-        _, shell_col = _BIOME_ENEMY_COLORS.get(self.map_id, _BIOME_ENEMY_COLORS["valley"])
-        ink = (18, 14, 28)
-
         if self.state in ("shell_idle", "shell_slide"):
-            sh_r = pygame.Rect(sx + 2, sy + 2, self.width - 4, self.height - 2)
-            pygame.draw.ellipse(screen, shell_col, sh_r)
-            pygame.draw.ellipse(screen, (255, 245, 210), (sh_r.x + 4, sh_r.bottom - 10, sh_r.width - 8, 8))
-            stripe_off = int((self._anim * 36) % 12) if self.state == "shell_slide" else 0
-            pygame.draw.line(screen, (255, 250, 235), (sh_r.x + 8 + stripe_off % 8, sh_r.y + 8), (sh_r.right - 8, sh_r.y + 8), 3)
-            pygame.draw.ellipse(screen, ink, sh_r, 2)
+            frames = get_enemy_sheet(self.map_id, "shell_idle", 2, self.width, self.height, flip_x=(self.facing > 0))
+            if frames:
+                idx = int(self._anim * (18.0 if self.state == "shell_slide" else 2.5)) % len(frames)
+                screen.blit(frames[idx], (sx, sy))
+                return
+        frames = get_enemy_sheet(self.map_id, "shell", 2, self.width, self.height, flip_x=(self.facing > 0))
+        if frames:
+            idx = int(self._anim * 6.0) % len(frames)
+            screen.blit(frames[idx], (sx, sy))
             return
-
-        bob = int(abs(math.sin(self._anim * 9.0)) * 3)
-        # Mai lưng
-        shell_r = pygame.Rect(sx + (4 if self.facing > 0 else 10), sy + 12 - bob, 30, 28)
-        pygame.draw.ellipse(screen, shell_col, shell_r)
-        pygame.draw.ellipse(screen, (255, 245, 200), shell_r.inflate(-10, -14), 2)
-        pygame.draw.ellipse(screen, ink, shell_r, 2)
-
-        # Đầu hướng theo facing
-        hx = sx + (28 if self.facing > 0 else 2)
-        head_r = pygame.Rect(hx, sy + 2 - bob, 16, 18)
-        pygame.draw.ellipse(screen, (255, 218, 92), head_r)
-        pygame.draw.ellipse(screen, ink, head_r, 2)
-        ex = head_r.centerx + (3 if self.facing > 0 else -3)
-        pygame.draw.circle(screen, (255, 255, 255), (ex, head_r.y + 7), 4)
-        pygame.draw.circle(screen, ink, (ex + self.facing, head_r.y + 7), 2)
-        # Chân
-        pygame.draw.rect(screen, (245, 168, 52), (sx + 10, sy + self.height - 9, 10, 9), border_radius=3)
-        pygame.draw.rect(screen, (245, 168, 52), (sx + 24, sy + self.height - 9, 10, 9), border_radius=3)
+        _, shell_col = _BIOME_ENEMY_COLORS.get(self.map_id, _BIOME_ENEMY_COLORS["valley"])
+        pygame.draw.ellipse(screen, shell_col, (sx, sy, self.width, self.height))
 
 
 class FlyerEnemy(PlatformerEnemy):
@@ -431,25 +398,15 @@ class SpikyEnemy(PlatformerEnemy):
 
     def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
         ox, oy = camera_offset
-        sx, sy = int(self.x - ox), int(self.y - oy)
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
         if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
             return
-        ink = (18, 12, 26)
-        cfg = get_map_config(self.map_id)
-        # 3 gai sắc cảnh báo trên lưng
-        for i in range(3):
-            bx = sx + 6 + i * 12
-            pts = [(bx, sy + 14), (bx + 5, sy - 4), (bx + 10, sy + 14)]
-            pygame.draw.polygon(screen, (255, 240, 240), pts)
-            pygame.draw.polygon(screen, (245, 58, 78), [(bx + 2, sy + 8), (bx + 5, sy - 3), (bx + 8, sy + 8)])
-            pygame.draw.polygon(screen, ink, pts, 2)
-        body = pygame.Rect(sx + 2, sy + 12, self.width - 4, self.height - 12)
-        pygame.draw.rect(screen, (196, 44, 68), body, border_radius=10)
-        pygame.draw.rect(screen, cfg.accent_color, (body.x + 6, body.y + 4, body.width - 12, 6), border_radius=3)
-        pygame.draw.rect(screen, ink, body, 2, border_radius=10)
-        ex = sx + (self.width - 12 if self.facing > 0 else 10)
-        pygame.draw.circle(screen, (255, 232, 85), (ex, sy + 24), 4)
-        pygame.draw.circle(screen, ink, (ex + self.facing, sy + 24), 2)
+        frames = get_enemy_sheet(self.map_id, "spiky", 2, self.width, self.height, flip_x=(self.facing > 0))
+        if frames:
+            idx = int(self._anim * 6.0) % len(frames)
+            screen.blit(frames[idx], (sx, sy))
+            return
+        pygame.draw.ellipse(screen, (196, 44, 68), (sx, sy, self.width, self.height))
 
 
 class ShooterEnemy(PlatformerEnemy):
@@ -499,19 +456,188 @@ class ShooterEnemy(PlatformerEnemy):
 
     def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
         ox, oy = camera_offset
-        sx, sy = int(self.x - ox), int(self.y - oy)
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
         if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
             return
-        ink = (18, 16, 28)
-        col = get_map_config(self.map_id).accent_color
-        # Thân trụ đá / robot pháo
-        body = pygame.Rect(sx + 4, sy + 6, self.width - 8, self.height - 6)
-        pygame.draw.rect(screen, (52, 58, 86), body, border_radius=8)
-        pygame.draw.rect(screen, col, (body.x + 4, body.y + 4, body.width - 8, 8), border_radius=3)
-        pygame.draw.rect(screen, ink, body, 2, border_radius=8)
-        # Nòng pháo quay về phía Dino
-        barrel_x = sx + self.width - 6 if self.facing > 0 else sx - 8
-        pygame.draw.rect(screen, (28, 32, 52), (barrel_x, sy + 16, 14, 14), border_radius=3)
-        pygame.draw.rect(screen, (255, 220, 85), (barrel_x, sy + 16, 14, 14), 2, border_radius=3)
-        # Mắt cảm biến đỏ
-        pygame.draw.circle(screen, (255, 78, 92), (sx + self.width // 2 + self.facing * 4, sy + 23), 5)
+        frames = get_enemy_sheet(self.map_id, "shooter", 2, self.width, self.height, flip_x=(self.facing > 0))
+        if frames:
+            idx = 1 if self._fire_timer < 0.35 else 0
+            screen.blit(frames[idx], (sx, sy))
+            if self._fire_timer < 0.35:
+                mx = sx + (self.width - 2 if self.facing > 0 else 2)
+                pygame.draw.circle(screen, (255, 235, 95), (mx, sy + 16), 5)
+            return
+        pygame.draw.rect(screen, (52, 58, 86), (sx + 4, sy + 6, self.width - 8, self.height - 6), border_radius=6)
+
+
+class ChargerEnemy(PlatformerEnemy):
+    """Quái Húc Sừng (Triceratops Ram): thấy Dino ngang tầm sẽ cảnh báo '!' rồi lao húc cực nhanh!"""
+
+    def __init__(self, x: float, y: float, map_id: str = "valley", speed: float = 88.0) -> None:
+        super().__init__(x, y, width=52, height=40, map_id=map_id, speed=speed)
+        self.kind = "charger"
+        self.state = "patrol"  # "patrol" | "telegraph" | "charge" | "stunned"
+        self.state_timer = 0.0
+        self.charge_speed = 365.0
+
+    def update(self, dt: float, tilemap: TileMap, player_pos: tuple[float, float] = (0.0, 0.0)) -> list[BossProjectile]:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        self._anim += dt
+        if self.squashed_timer > 0.0:
+            self.squashed_timer -= dt
+            if self.squashed_timer <= 0.0:
+                self.alive = False
+            return []
+
+        px, py = player_pos
+        dx = px - (self.x + self.width * 0.5)
+        dy = abs(py - (self.y + self.height * 0.5))
+
+        if self.state == "patrol":
+            self.smart_ledge = True
+            self.vx = self.speed * self.facing
+            self._move_with_tiles(tilemap, dt)
+            if abs(dx) < 330.0 and dy < 72.0:
+                self.facing = 1 if dx >= 0 else -1
+                self.state = "telegraph"
+                self.state_timer = 0.48
+                self.vx = 0.0
+        elif self.state == "telegraph":
+            self.vx = 0.0
+            self.state_timer -= dt
+            self._move_with_tiles(tilemap, dt)
+            if self.state_timer <= 0.0:
+                self.state = "charge"
+                self.state_timer = 1.15
+                self.smart_ledge = False
+                self.vx = self.charge_speed * self.facing
+        elif self.state == "charge":
+            self.state_timer -= dt
+            hit_wall = self._move_with_tiles(tilemap, dt)
+            if hit_wall:
+                self.state = "stunned"
+                self.state_timer = 1.15
+                self.vx = 0.0
+            elif self.state_timer <= 0.0:
+                self.state = "patrol"
+                self.smart_ledge = True
+                self.vx = self.speed * self.facing
+        elif self.state == "stunned":
+            self.vx = 0.0
+            self.state_timer -= dt
+            self._move_with_tiles(tilemap, dt)
+            if self.state_timer <= 0.0:
+                self.state = "patrol"
+                self.smart_ledge = True
+                self.vx = self.speed * self.facing
+        return []
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        if sx + self.width < -30 or sx > gs.SCREEN_WIDTH + 30:
+            return
+        frames = get_enemy_sheet(self.map_id, "charger", 2, self.width, self.height, flip_x=(self.facing > 0))
+        if frames:
+            if self.squashed_timer > 0.0:
+                sq = pygame.transform.scale(frames[0], (self.width + 8, max(12, self.height // 3)))
+                screen.blit(sq, (sx - 4, sy + self.height - sq.get_height()))
+                return
+            rate = 14.0 if self.state == "charge" else (3.0 if self.state == "stunned" else 6.0)
+            jx = int(math.sin(self._anim * 48.0) * 2) if self.state == "telegraph" else 0
+            screen.blit(frames[int(self._anim * rate) % len(frames)], (sx + jx, sy))
+        if self.state == "telegraph":
+            cx = sx + self.width // 2
+            pygame.draw.circle(screen, (255, 68, 78), (cx, sy - 14), 10)
+            pygame.draw.rect(screen, (255, 250, 210), (cx - 2, sy - 20, 4, 8))
+            pygame.draw.rect(screen, (255, 250, 210), (cx - 2, sy - 10, 4, 3))
+        elif self.state == "stunned":
+            cx = sx + self.width // 2
+            for k in range(3):
+                ang = self._anim * 6.0 + k * (math.tau / 3.0)
+                pygame.draw.circle(screen, (255, 235, 95), (cx + int(math.cos(ang) * 16), sy - 8), 3)
+
+
+class HopperEnemy(PlatformerEnemy):
+    """Quái Nhảy Lò Xo (Spring Slime-Frog): bật nhảy vòng cung đều đặn, dẫm giữa không trung cực đã!"""
+
+    def __init__(self, x: float, y: float, map_id: str = "valley", speed: float = 128.0) -> None:
+        super().__init__(x, y, width=44, height=44, map_id=map_id, speed=speed)
+        self.kind = "hopper"
+        self._hop_cd = 0.75
+
+    def update(self, dt: float, tilemap: TileMap, player_pos: tuple[float, float] = (0.0, 0.0)) -> list[BossProjectile]:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        self._anim += dt
+        if self.squashed_timer > 0.0:
+            self.squashed_timer -= dt
+            if self.squashed_timer <= 0.0:
+                self.alive = False
+            return []
+
+        if self.on_ground:
+            self.vx = 0.0
+            self._hop_cd -= dt
+            if self._hop_cd <= 0.0:
+                self._hop_cd = 1.05
+                # Đôi khi xoay về hướng Dino nếu gần
+                px = player_pos[0]
+                if abs(px - self.x) < 420.0:
+                    self.facing = 1 if px >= self.x else -1
+                self.vy = -560.0
+                self.vx = self.speed * self.facing
+                self.on_ground = False
+        self._move_with_tiles(tilemap, dt)
+        return []
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
+            return
+        frames = get_enemy_sheet(self.map_id, "hopper", 2, self.width, self.height, flip_x=(self.facing > 0))
+        if frames:
+            if self.squashed_timer > 0.0:
+                sq = pygame.transform.scale(frames[0], (self.width + 6, max(12, self.height // 3)))
+                screen.blit(sq, (sx - 3, sy + self.height - sq.get_height()))
+                return
+            idx = 0 if self.on_ground else 1
+            screen.blit(frames[idx], (sx, sy))
+
+
+class ShieldGuardEnemy(PlatformerEnemy):
+    """Kỵ Sĩ Khiên (Shield Guard): chặn đòn Kiếm trực diện! Phải dẫm từ trên đầu hoặc Dash vòng sau lưng."""
+
+    def __init__(self, x: float, y: float, map_id: str = "valley", speed: float = 72.0) -> None:
+        super().__init__(x, y, width=48, height=48, map_id=map_id, speed=speed)
+        self.kind = "shield_guard"
+        self.block_flash = 0.0
+
+    def blocks_frontal_attack(self, attacker_x: float) -> bool:
+        cx = self.x + self.width * 0.5
+        from_front = (self.facing > 0 and attacker_x > cx) or (self.facing < 0 and attacker_x < cx)
+        if from_front:
+            self.block_flash = 0.25
+        return from_front
+
+    def update(self, dt: float, tilemap: TileMap, player_pos: tuple[float, float] = (0.0, 0.0)) -> list[BossProjectile]:
+        if self.block_flash > 0.0:
+            self.block_flash = max(0.0, self.block_flash - dt)
+        return super().update(dt, tilemap, player_pos=player_pos)
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        if sx + self.width < -28 or sx > gs.SCREEN_WIDTH + 28:
+            return
+        frames = get_enemy_sheet(self.map_id, "shield_guard", 2, self.width, self.height, flip_x=(self.facing > 0))
+        if frames:
+            if self.squashed_timer > 0.0:
+                sq = pygame.transform.scale(frames[0], (self.width + 6, max(12, self.height // 3)))
+                screen.blit(sq, (sx - 3, sy + self.height - sq.get_height()))
+                return
+            img = frames[int(self._anim * 5.0) % len(frames)]
+            screen.blit(img, (sx, sy))
+            if self.block_flash > 0.0:
+                sh_x = sx + self.width - 8 if self.facing > 0 else sx + 2
+                pygame.draw.rect(screen, (140, 240, 255), (sh_x, sy + 8, 6, self.height - 16), border_radius=2)

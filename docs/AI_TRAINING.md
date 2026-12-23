@@ -86,3 +86,20 @@ python tools/export_onnx.py --checkpoint models_ppo/stage2_final.zip --out asset
 - `assets/models/bot_hard.onnx` (độ trễ `0ms`, nhiễu `0%`)
 
 Để thay model mới trong game/server: chỉ cần ghi đè file `.onnx` tương ứng trong `assets/models/` và khởi động lại game hoặc server!
+
+
+## 8. Xem AI Chơi & Huấn Luyện Trực Tiếp Ngay Trong Game (Visual AI Lab)
+
+Từ bản **v3.0**, bạn **không cần chỉ nhìn các con số khô khan trong terminal** nữa! Mở game (`python main.py`) và chọn **PHÒNG THÍ NGHIỆM AI (AI LAB)** để sử dụng 3 chế độ trực quan bằng hình ảnh pixel-art thật:
+
+1. **XEM AI CHƠI TRỰC TIẾP (Live AI Spectator)**:
+   - Tự động nhận diện mọi checkpoint `.zip` trong `models_ppo/` (vd: `stage0_final.zip`) và `.onnx` trong `assets/models/`.
+   - Chọn bản đồ muốn xem (6 Biome thật hoặc Map Train).
+   - Hiển thị trực tiếp **Tia Cảm Biến 36 Chiều** (tới hố vực, tường, khối Hổ Phách, quái, đồng xu) + **Tay Cầm Ảo Sáng Đèn** (`<- -> NHẢY CÚI KIẾM SKILL`).
+   - Phím nhanh: `1 / 2 / 3 / 4` đổi tốc độ (`0.5x / 1x / 2x / 4x`), `V` bật/tắt tia cảm biến, `R` đổi seed map mới, `Space` tạm dừng.
+2. **ĐẤU TRƯỜNG SO SÁNH 4 AI (1-Lane Arena)**:
+   - Cho tối đa 4 mô hình AI (PPO vs ONNX vs Bot Luật) chạy đua cùng 1 màn hình, nhấn `Tab` để chuyển camera theo dõi từng con AI và xem bảng xếp hạng trực tiếp.
+3. **XEM HUẤN LUYỆN PPO TRỰC TIẾP (Live Visual Training Studio)**:
+   - Chọn cấp Curriculum (`Stage 0 / 1 / 2`), chọn số bước (`30k / 100k / 300k`), chọn học mới hay học tiếp từ checkpoint `.zip`.
+   - Khung trái chiếu **hình ảnh thật 60 FPS** con Dino đang thử nghiệm chính bộ não mới nhất (tự đồng bộ sau mỗi chu kỳ rollout ~1024 bước) để bạn thấy tận mắt quá trình tiến hóa từ ngơ ngác đến vượt chướng ngại vật.
+   - Khung phải vẽ **biểu đồ Reward thời gian thực**, tốc độ `steps/s`, tỷ lệ về đích, kèm nút **Tạm dừng**, **Lưu Checkpoint (.zip)** và **Xuất ONNX vào Game (1 chạm)**!

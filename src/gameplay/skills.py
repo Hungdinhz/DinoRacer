@@ -24,13 +24,14 @@ class SkillController:
         self.skill_id: str = self.meta.get("skill_id", "primal_roar")
         self.skill_color: tuple[int, int, int] = self.meta.get("skill_color", (255, 215, 70))
         self.base_duration: float = float(self.meta.get("skill_duration", 2.0))
-        self.base_boss_damage: int = int(self.meta.get("skill_boss_damage", 30))
+        self.base_boss_damage: int = int(self.meta.get("skill_boss_damage", 38))
+        self.max_energy: float = float(self.meta.get("skill_point_cost", gs.SKILL_MAX_ENERGY))
 
         skin_charge = float(self.meta.get("passive", {}).get("skill_charge_mult", 1.0))
         self.charge_mult: float = float(charge_mult) * skin_charge
         self.boss_dmg_mult: float = float(boss_dmg_mult)
 
-        self.energy: float = 35.0  # Khởi đầu có sẵn 35% để người chơi trải nghiệm Skill rất sớm!
+        self.energy: float = 0.0  # Phải tích điểm thực sự (~210-300 điểm tùy nhân vật, không tự đầy miễn phí!)
         self.active_timer: float = 0.0
         self.max_active_duration: float = self.base_duration
         self.uses_count: int = 0
@@ -43,7 +44,7 @@ class SkillController:
 
     @property
     def is_ready(self) -> bool:
-        return self.energy >= gs.SKILL_MAX_ENERGY and self.active_timer <= 0.0
+        return self.energy >= self.max_energy and self.active_timer <= 0.0
 
     @property
     def is_active(self) -> bool:
@@ -87,9 +88,14 @@ class SkillController:
         return 1.0
 
     def add_energy(self, amount: float) -> None:
-        if self.active_timer > 0.0:
+        if self.active_timer > 0.0 or amount <= 0.0:
             return
-        self.energy = min(gs.SKILL_MAX_ENERGY, self.energy + float(amount) * self.charge_mult)
+        self.energy = min(self.max_energy, self.energy + float(amount) * self.charge_mult)
+
+    def set_start_ratio(self, pct: float) -> None:
+        """Đặt điểm Skill khởi đầu theo tỷ lệ phần trăm (0..100)."""
+        ratio = max(0.0, min(1.0, float(pct) / 100.0))
+        self.energy = min(self.max_energy, self.max_energy * ratio)
 
     def scaled_boss_damage(self) -> int:
         return max(10, int(round(self.base_boss_damage * self.boss_dmg_mult)))
@@ -137,7 +143,8 @@ class SkillController:
         spawned: list[HeroProjectile] = []
 
         if self.active_timer <= 0.0:
-            self.add_energy(gs.SKILL_PASSIVE_CHARGE_PER_SEC * dt)
+            if gs.SKILL_PASSIVE_CHARGE_PER_SEC > 0.0:
+                self.add_energy(gs.SKILL_PASSIVE_CHARGE_PER_SEC * dt)
             return spawned
 
         self.active_timer = max(0.0, self.active_timer - dt)
@@ -287,10 +294,17 @@ class SkillController:
 
 
 class FeverController:
-    """Quản lý thanh FEVER (0..100%) & phát hiện Né Sát Nút (Near-Miss)."""
+    """Quản lý thanh FEVER (0..500 điểm!) & phát hiện Né Sát Nút (Near-Miss)."""
 
-    def __init__(self, gain_mult: float = 1.0) -> None:
+    def __init__(
+        self,
+        gain_mult: float = 1.0,
+        max_gauge: float = gs.FEVER_MAX,
+        duration: float = gs.FEVER_DURATION,
+    ) -> None:
         self.gauge: float = 0.0
+        self.max_gauge: float = max(100.0, float(max_gauge))
+        self.duration: float = max(3.0, float(duration))
         self.active_timer: float = 0.0
         self.triggers_count: int = 0
         self.near_miss_count: int = 0
@@ -311,12 +325,12 @@ class FeverController:
 
     def add_gauge(self, amount: float) -> bool:
         """Cộng điểm thanh FEVER; trả về True đúng frame vừa bùng nổ FEVER TIME!"""
-        if self.is_active:
+        if self.is_active or amount <= 0.0:
             return False
-        self.gauge = min(gs.FEVER_MAX, self.gauge + float(amount) * self.gain_mult)
-        if self.gauge >= gs.FEVER_MAX:
+        self.gauge = min(self.max_gauge, self.gauge + float(amount) * self.gain_mult)
+        if self.gauge >= self.max_gauge:
             self.gauge = 0.0
-            self.active_timer = gs.FEVER_DURATION
+            self.active_timer = self.duration
             self.triggers_count += 1
             play_sound("fever_start", volume=0.85)
             return True

@@ -83,6 +83,21 @@ PVP_FLAGPOLE_BONUS: int = 150
 MAX_ALLOWED_SPEED_X: float = 920.0
 MAX_ALLOWED_SPEED_Y: float = 1350.0
 
+# FEVER & Skill thresholds synced with Gameplay v3.0
+SIM_FEVER_MAX: float = 500.0
+SIM_SKILL_COST_BY_SKIN: dict[str, float] = {
+    "dino": 210.0,
+    "ninja_cat": 220.0,
+    "dino2": 235.0,
+    "dino3": 245.0,
+    "cyber_bot": 255.0,
+    "astro_capy": 260.0,
+    "ghost_knight": 265.0,
+    "thunder_wolf": 270.0,
+    "slime_king": 285.0,
+    "cosmic_rex": 300.0,
+}
+
 
 class TileId(IntEnum):
     EMPTY = 0

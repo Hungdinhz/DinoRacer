@@ -17,9 +17,12 @@ from typing import Optional
 import config.settings as gs
 from config.campaign import StageConfig
 from src.entities.enemies import (
+    ChargerEnemy,
     FlyerEnemy,
+    HopperEnemy,
     PlatformerEnemy,
     ShellEnemy,
+    ShieldGuardEnemy,
     ShooterEnemy,
     SpikyEnemy,
     WalkerEnemy,
@@ -27,14 +30,18 @@ from src.entities.enemies import (
 from src.entities.hazards import (
     BiomeHazard,
     BouncePad,
+    CrusherPillar,
     FallingHazard,
     IceBoostPad,
+    LavaGeyser,
     LowGravityZone,
     QuicksandZone,
+    SawBlade,
     TimedLaserGrid,
     VoidPortal,
+    WindTunnelZone,
 )
-from src.entities.items import Coin, Item, MysteryChestItem, create_powerup_by_kind
+from src.entities.items import Coin, FossilRelicItem, Item, MysteryChestItem, create_powerup_by_kind
 from src.entities.level_tiles import (
     CheckpointFlag,
     CrumblingPlatform,
@@ -461,6 +468,355 @@ CHUNK_LIBRARY: dict[str, list[str]] = {
         "######################",
         "######################",
     ]),
+    # ==================== 18 PHÂN ĐOẠN ĐỘC QUYỀN THEO 6 BIOME (v3.0) ====================
+    # --- VALLEY (Thung Lũng Nguyên Thủy: Nấm bật, Luồng gió thác, Quái Nhảy & Húc Sừng) ---
+    "valley_canopy_springs": _pad_chunk([
+        "........................",
+        "........................",
+        "...........S............",
+        "........o.o.o.o.........",
+        ".......===!=====........",
+        "........................",
+        "....o.o..........o.o....",
+        "...====....f....====....",
+        "........................",
+        ".........B?B$B..........",
+        "........................",
+        "........................",
+        "........................",
+        "..m....h......r.....m...",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    "valley_waterfall_updraft": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        ".............S..........",
+        "..........o.o!o.o.......",
+        ".........=========......",
+        "........................",
+        "....o.o.............o...",
+        "...====....B?B.....===..",
+        "........................",
+        "........................",
+        "........................",
+        ".........u..............",
+        "..w...........h....d....",
+        "#######.....############",
+        "#######.....############",
+        "#######.....############",
+    ]),
+    "valley_ancient_grove": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...........S............",
+        "........o.o.o.o.........",
+        ".......===!====.........",
+        "........................",
+        "....o.o........o.o......",
+        "...B?B...====..B$B......",
+        "........................",
+        "............====........",
+        "....====................",
+        "..h.....r........d...k..",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    # --- DESERT (Sa Mạc Kim Tự Tháp: Cột Đá Ép, Cát Lún, Lưỡi Cưa Cát & Bọ Hung) ---
+    "desert_pyramid_crushers": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...........S............",
+        "........o.o!o.o.........",
+        ".......=========........",
+        "........................",
+        ".......K.......K........",
+        "....o......o......o.....",
+        "....?......B......!.....",
+        "........................",
+        "........................",
+        "..w....r.......d....k...",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    "desert_dune_gauntlet": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "..............S.........",
+        "...........o.o.o........",
+        "..........===!===.......",
+        "........................",
+        "....o.o..........o.o....",
+        "...====....f....====....",
+        "........................",
+        "......B?B......B$B......",
+        "........................",
+        "..q....z....q.....r.....",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    "desert_pharaoh_crypt": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...........S............",
+        ".......o.o.!o.o.........",
+        "......==========........",
+        "......H........H........",
+        "......H..B$B...H........",
+        "......H........H..K.....",
+        "......H...o.o..H........",
+        "......H..=====.H........",
+        "......H........H........",
+        "..r...H...d....H....t...",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    # --- VOLCANO (Núi Lửa Magma: Cột Phun Dung Nham, Cầu Sập, Đĩa Cưa & Cột Ép Obsidian) ---
+    "volcano_geyser_bridge": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...........S............",
+        "........o.o!o.o.........",
+        ".......=========........",
+        "........................",
+        "....o......f......o.....",
+        "....B?B.........B$B.....",
+        "........................",
+        "......C....C....C.......",
+        "........................",
+        "..w....G.......G....d...",
+        "#####~~~~~~~~~~~~~~#####",
+        "#####~~~~~~~~~~~~~~#####",
+        "########################",
+    ]),
+    "volcano_obsidian_forge": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "............S...........",
+        ".........o.o.o..........",
+        "........===!===.........",
+        "........................",
+        "......K........K........",
+        "...o......B?B......o....",
+        "........................",
+        "....====........====....",
+        "........................",
+        "..r.....G....z.....d....",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    "volcano_magma_ascent": _pad_chunk([
+        "........................",
+        "........................",
+        "..............S.........",
+        "...........o.o!o........",
+        "..........=======.......",
+        "..................c.....",
+        "......o.o...............",
+        ".....====....f...====...",
+        "........................",
+        "..........B?B...........",
+        "........................",
+        "...M....................",
+        "........................",
+        "..h................t....",
+        "#####~~~~~~~~~~~~~~#####",
+        "#####~~~~~~~~~~~~~~#####",
+        "########################",
+    ]),
+    # --- GLACIER (Vùng Cực Băng Giá: Sàn Băng Trơn, Nhũ Băng Rơi, Luồng Gió Lạnh & Hang Pha Lê) ---
+    "glacier_icicle_cavern": _pad_chunk([
+        "........................",
+        "........................",
+        "......c.....c.....c.....",
+        "........................",
+        "............S...........",
+        ".........o.o!o.o........",
+        "........=========.......",
+        "........................",
+        "....o.o..........o.o....",
+        "...B?B....====...B$B....",
+        "........................",
+        "........................",
+        "........................",
+        "..i....h......r.....i...",
+        "##IIIIIIIIIIIIIIIIIIII##",
+        "##IIIIIIIIIIIIIIIIIIII##",
+        "########################",
+    ]),
+    "glacier_frost_updraft": _pad_chunk([
+        "........................",
+        "........................",
+        ".............S..........",
+        "..........o.o.o.o.......",
+        ".........====!====......",
+        "........................",
+        "....o.o.............o...",
+        "...====....f.......===..",
+        "........................",
+        "..........B?B...........",
+        "........................",
+        ".......C.......C........",
+        "...........u............",
+        "..i................d....",
+        "####III..........III####",
+        "####III..........III####",
+        "########################",
+    ]),
+    "glacier_crystal_slalom": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...........S............",
+        "........o.o!o.o.........",
+        ".......=========........",
+        "........................",
+        ".......K.......K........",
+        "....o.o........o.o......",
+        "....B?B........B?B......",
+        "........................",
+        "........................",
+        "..i....z......h.....k...",
+        "##IIIIIIIIIIIIIIIIIIII##",
+        "##IIIIIIIIIIIIIIIIIIII##",
+        "########################",
+    ]),
+    # --- CYBER (Thành Phố Neon: Băng Chuyền Ngược/Xuôi, Laser Định Thời, Lưỡi Cưa & Trọng Lực Thấp) ---
+    "cyber_conveyor_factory": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...........S............",
+        "........o.o!o.o.........",
+        ".......=========........",
+        "........................",
+        "....o.o..........o.o....",
+        "...====....B$B...====...",
+        "........................",
+        "........................",
+        ".......z......z.........",
+        "..g.....l....d...l..t...",
+        "##>>>>##<<<<##>>>>######",
+        "########################",
+        "########################",
+    ]),
+    "cyber_neon_shaft": _pad_chunk([
+        "........................",
+        "........................",
+        "............S...........",
+        ".........o.o!o.o........",
+        "........=========.......",
+        "..................H.....",
+        ".....o.o..........H.....",
+        "....====....f.....H.....",
+        "..................H.....",
+        "..........B?B.....H.....",
+        "....V.............H.....",
+        "..................H.....",
+        "..........u.......H.....",
+        "..l............d..H..r..",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    "cyber_laser_corridor": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        ".............S..........",
+        "..........o.o.o.........",
+        ".........===!===........",
+        "........................",
+        ".....o.o.........o.o....",
+        "....B?B...====...B$B....",
+        "........................",
+        "........................",
+        "........................",
+        "..l...z....l....h...l...",
+        "####>>>>>>####>>>>>>####",
+        "########################",
+        "########################",
+    ]),
+    # --- VOID CORE (Lõi Hư Không: Cổng Dịch Chuyển, Cưa Xoáy, Thiên Thạch, Laser & Quần Đảo Trôi) ---
+    "void_rift_archipelago": _pad_chunk([
+        "........................",
+        "........................",
+        ".............S..........",
+        "..........o.o!o.o.......",
+        ".........=========......",
+        "......c..........c......",
+        "........................",
+        "....o.o..........o.o....",
+        "...====....f....====....",
+        "........................",
+        "...........B$B..........",
+        "........................",
+        ".......z................",
+        "..v.......l....d....t...",
+        "######...#####...#######",
+        "######...#####...#######",
+        "######...#####...#######",
+    ]),
+    "void_chrono_gauntlet": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "............S...........",
+        ".........o.o!o.o........",
+        "........=========.......",
+        "........................",
+        "......K........K........",
+        "....o.o........o.o......",
+        "....B?B........B$B......",
+        "........................",
+        "...........u............",
+        "..g...r....l....z...d...",
+        "########################",
+        "########################",
+        "########################",
+    ]),
+    "void_abyss_bridges": _pad_chunk([
+        "........................",
+        "........................",
+        "........................",
+        "............S...........",
+        ".........o.o.o.o........",
+        "........====!====.......",
+        "........................",
+        ".....o.o.........o.o....",
+        "....====...f....====....",
+        "........................",
+        "..........B?B...........",
+        ".....C....C....C........",
+        "........................",
+        "..v.................r...",
+        "#####~~~~~~~~~~~~~~#####",
+        "#####~~~~~~~~~~~~~~#####",
+        "########################",
+    ]),
 }
 
 # Phòng bí mật ngầm khi nhấn ↓ trên Ống Warp Pipe!
@@ -580,6 +936,24 @@ def _stamp_blueprint(
             elif ch == "t":
                 if enemy_density > 0.0:
                     room.enemies.append(ShooterEnemy(wx, wy, map_id=map_id))
+            elif ch == "r":
+                if enemy_density > 0.0 and rng.random() <= min(1.0, enemy_density):
+                    room.enemies.append(ChargerEnemy(wx, wy + 6, map_id=map_id))
+            elif ch == "h":
+                if enemy_density > 0.0 and rng.random() <= min(1.0, enemy_density):
+                    room.enemies.append(HopperEnemy(wx, wy + 4, map_id=map_id))
+            elif ch == "d":
+                if enemy_density > 0.0 and rng.random() <= min(1.0, enemy_density):
+                    room.enemies.append(ShieldGuardEnemy(wx, wy, map_id=map_id))
+            elif ch == "G":
+                var = "ice" if map_id == "glacier" else "lava"
+                room.hazards.append(LavaGeyser(wx, 0.0, ground_y=int(wy + TS), variant=var, world_static=True))
+            elif ch == "z":
+                room.hazards.append(SawBlade(wx, wy, ground_y=ground_px, travel_x=150.0, travel_y=0.0, world_static=True))
+            elif ch == "K":
+                room.hazards.append(CrusherPillar(wx, wy, ground_y=ground_px, world_static=True))
+            elif ch == "u":
+                room.hazards.append(WindTunnelZone(wx, 0.0, ground_y=int(wy + TS), width=72, height=250, world_static=True))
             elif ch == "m":
                 room.hazards.append(BouncePad(wx, 0.0, ground_y=int(wy + TS), world_static=True))
             elif ch == "q":
@@ -619,28 +993,47 @@ def _stamp_blueprint(
 
 
 def _choose_chunk_pool(map_id: str, archetype: str) -> list[str]:
+    """Kho phân đoạn ưu tiên mạnh bản sắc riêng của từng Biome (3-4 chunk độc quyền / Biome)."""
     biome_chunks: dict[str, list[str]] = {
-        "valley": ["mario_1_1_classic", "sky_cloud_bounce", "shell_bowling_alley", "ladder_ruin_tower", "crouch_coin_tunnel", "moving_bridge_chasm"],
-        "desert": ["desert_quicksand_oasis", "crouch_coin_tunnel", "wall_jump_canyon", "shell_bowling_alley", "ladder_ruin_tower", "moving_bridge_chasm"],
-        "volcano": ["crumbling_lava_run", "wall_jump_canyon", "fortress_gauntlet", "moving_bridge_chasm", "stomp_chain_valley", "ladder_ruin_tower"],
-        "glacier": ["glacier_ice_slide", "moving_bridge_chasm", "wall_jump_canyon", "sky_cloud_bounce", "crouch_coin_tunnel", "shell_bowling_alley"],
-        "cyber": ["cyber_lowg_lasers", "vertical_elevator_shaft", "wall_jump_canyon", "fortress_gauntlet", "moving_bridge_chasm", "ladder_ruin_tower"],
-        "void_core": ["void_portal_islands", "cyber_lowg_lasers", "crumbling_lava_run", "wall_jump_canyon", "stomp_chain_valley", "fortress_gauntlet"],
+        "valley": [
+            "valley_canopy_springs", "valley_waterfall_updraft", "valley_ancient_grove",
+            "mario_1_1_classic", "sky_cloud_bounce", "shell_bowling_alley", "crouch_coin_tunnel",
+        ],
+        "desert": [
+            "desert_pyramid_crushers", "desert_dune_gauntlet", "desert_pharaoh_crypt",
+            "desert_quicksand_oasis", "crouch_coin_tunnel", "wall_jump_canyon", "ladder_ruin_tower",
+        ],
+        "volcano": [
+            "volcano_geyser_bridge", "volcano_obsidian_forge", "volcano_magma_ascent",
+            "crumbling_lava_run", "fortress_gauntlet", "wall_jump_canyon", "stomp_chain_valley",
+        ],
+        "glacier": [
+            "glacier_icicle_cavern", "glacier_frost_updraft", "glacier_crystal_slalom",
+            "glacier_ice_slide", "moving_bridge_chasm", "crouch_coin_tunnel", "sky_cloud_bounce",
+        ],
+        "cyber": [
+            "cyber_conveyor_factory", "cyber_neon_shaft", "cyber_laser_corridor",
+            "cyber_lowg_lasers", "vertical_elevator_shaft", "fortress_gauntlet", "wall_jump_canyon",
+        ],
+        "void_core": [
+            "void_rift_archipelago", "void_chrono_gauntlet", "void_abyss_bridges",
+            "void_portal_islands", "cyber_laser_corridor", "volcano_geyser_bridge", "fortress_gauntlet",
+        ],
     }
-    pool = list(biome_chunks.get(map_id, biome_chunks["valley"]))
+    sig = list(biome_chunks.get(map_id, biome_chunks["valley"]))
     if archetype == "sky_raid":
-        pool = ["sky_cloud_bounce", "vertical_elevator_shaft", "stomp_chain_valley", "moving_bridge_chasm", "ladder_ruin_tower"] + pool[:2]
-    elif archetype == "slash_arena":
-        pool = ["fortress_gauntlet", "shell_bowling_alley", "mario_1_1_classic", "ladder_ruin_tower"] + pool[:2]
-    elif archetype == "coin_rush":
-        pool = ["mario_1_1_classic", "crouch_coin_tunnel", "sky_cloud_bounce", "ladder_ruin_tower", "shell_bowling_alley"]
-    elif archetype == "fever_storm":
-        pool = ["shell_bowling_alley", "stomp_chain_valley", "mario_1_1_classic", "fortress_gauntlet"] + pool[:2]
-    elif archetype == "hazard_gauntlet":
-        pool = pool[:3] + ["crumbling_lava_run", "cyber_lowg_lasers", "glacier_ice_slide", "desert_quicksand_oasis"]
-    elif archetype == "sudden_death":
-        pool = ["wall_jump_canyon", "crumbling_lava_run", "moving_bridge_chasm", "fortress_gauntlet", "stomp_chain_valley"]
-    return pool
+        return sig[:3] + ["sky_cloud_bounce", "vertical_elevator_shaft", "stomp_chain_valley", "moving_bridge_chasm"]
+    if archetype == "slash_arena":
+        return sig[:3] + ["fortress_gauntlet", "shell_bowling_alley", "desert_pharaoh_crypt", "ladder_ruin_tower"]
+    if archetype == "coin_rush":
+        return sig[:3] + ["mario_1_1_classic", "crouch_coin_tunnel", "valley_canopy_springs", "ladder_ruin_tower"]
+    if archetype == "fever_storm":
+        return sig[:3] + ["shell_bowling_alley", "stomp_chain_valley", "fortress_gauntlet", "valley_ancient_grove"]
+    if archetype == "hazard_gauntlet":
+        return sig[:4] + ["volcano_obsidian_forge", "desert_pyramid_crushers", "cyber_laser_corridor", "glacier_crystal_slalom"]
+    if archetype == "sudden_death":
+        return sig[:4] + ["void_abyss_bridges", "volcano_geyser_bridge", "fortress_gauntlet", "wall_jump_canyon"]
+    return sig
 
 
 def build_boss_arena(stage: StageConfig) -> BuiltLevel:
@@ -726,20 +1119,35 @@ def build_campaign_level(stage: StageConfig) -> BuiltLevel:
     pool = _choose_chunk_pool(map_id, stage.archetype)
     num_chunks = max(4, int(mods.course_chunks))
 
-    # Chọn chuỗi phân đoạn đảm bảo không lặp liền kề & có nhịp cao trào -> nghỉ Checkpoint -> cao trào -> Đích!
+    # Chọn chuỗi phân đoạn đảm bảo nhịp mở đầu -> Checkpoint 1 -> Cao trào + Ống Bí Mật -> Checkpoint 2 -> Đích!
     chosen: list[str] = ["start_safe"]
-    mid_idx = num_chunks // 2
+    cp1_idx = max(2, num_chunks // 3)
+    cp2_idx = max(cp1_idx + 2, (num_chunks * 2) // 3)
     pipe_inserted = False
 
+    # Đảm bảo ít nhất 2 phân đoạn đặc trưng đầu tiên của Biome luôn xuất hiện trong màn!
+    signature_queue = list(pool[:3])
+    rng.shuffle(signature_queue)
+
     for i in range(num_chunks):
-        if i == mid_idx:
+        if i == cp1_idx:
             chosen.append("checkpoint_rest")
             if mods.has_secret_pipe and not pipe_inserted:
                 chosen.append("pipe_secret_plaza")
                 pipe_inserted = True
                 continue
-        cands = [k for k in pool if k != chosen[-1]]
-        chosen.append(rng.choice(cands or pool))
+        elif i == cp2_idx and num_chunks >= 8:
+            chosen.append("checkpoint_rest")
+
+        if signature_queue:
+            pick = signature_queue.pop(0)
+            if pick == chosen[-1] and len(pool) > 1:
+                cands = [k for k in pool if k != chosen[-1]]
+                pick = rng.choice(cands)
+            chosen.append(pick)
+        else:
+            cands = [k for k in pool if k != chosen[-1]]
+            chosen.append(rng.choice(cands or pool))
 
     chosen.append("flagpole_finale")
 
@@ -755,13 +1163,13 @@ def build_campaign_level(stage: StageConfig) -> BuiltLevel:
     powerup_pool = mods.powerup_bias or ("shield", "sword", "double_jump", "magnet", "speed", "x2", "energy_orb", "fever_star")
     star_candidates: list[tuple[float, float]] = []
     pipe_positions: list[tuple[int, int]] = []
-    checkpoint_col: Optional[int] = None
+    checkpoint_cols: list[int] = []
 
     col_cursor = 0
     for key in chosen:
         bp = CHUNK_LIBRARY[key]
         if key == "checkpoint_rest":
-            checkpoint_col = col_cursor + 7
+            checkpoint_cols.append(col_cursor + 7)
         w = _stamp_blueprint(
             tm,
             bp,
@@ -777,9 +1185,9 @@ def build_campaign_level(stage: StageConfig) -> BuiltLevel:
         )
         col_cursor += w
 
-    # Thêm Cờ Checkpoint giữa màn
-    if checkpoint_col is not None:
-        room.checkpoints.append(CheckpointFlag(float(checkpoint_col * TS + 24), float(GROUND_ROW * TS)))
+    # Thêm các Cờ Checkpoint dọc đường (2 mốc cho màn dài!)
+    for cp_col in checkpoint_cols:
+        room.checkpoints.append(CheckpointFlag(float(cp_col * TS + 24), float(GROUND_ROW * TS)))
 
     # Thêm Cột Cờ Đích Mario ở chunk cuối cùng!
     flag_col = total_cols - 9
@@ -816,12 +1224,20 @@ def build_campaign_level(stage: StageConfig) -> BuiltLevel:
             star_coin_candidates=b_stars,
             pipe_positions=b_pipes,
         )
-        # Thêm Rương Bí Ẩn thưởng ngay giữa phòng bí mật!
+        # Thêm Rương Bí Ẩn + Hóa Thạch Cổ Đại hiếm ngay trong Phòng Bí Mật!
         chest = MysteryChestItem(float(13 * TS), 0.0, ground_y=GROUND_ROW * TS)
         chest.world_static = True
         chest.base_y = float(GROUND_ROW * TS - chest.height - 6)
         chest.y = chest.base_y
         bonus_room.items.append(chest)
+        fossil_slot = ((stage.stage_num - 1) % 3) + 1
+        fossil = FossilRelicItem(
+            float(16 * TS), 0.0, ground_y=GROUND_ROW * TS,
+            fossil_id=f"{map_id}_{fossil_slot}", world_static=True,
+        )
+        fossil.base_y = float(4 * TS)
+        fossil.y = fossil.base_y
+        bonus_room.items.append(fossil)
         if b_stars:
             bonus_star_pos = b_stars[0]
 
@@ -871,11 +1287,29 @@ def build_campaign_level(stage: StageConfig) -> BuiltLevel:
                 picks.append((sx, float(8 * TS)))
         room.star_coins = [StarCoin(px, py, index=i) for i, (px, py) in enumerate(picks)]
 
-    # Màn coin_rush: rải thêm chuỗi xu dọc đường để luôn đạt thừa chỉ tiêu!
+    # Đảm bảo thừa tài nguyên nhiệm vụ cho mọi Archetype (tránh thiếu xu/quái bay/quái trên tuyến chính!)
     if stage.archetype == "coin_rush":
-        for cx_tile in range(10, total_cols - 14, 9):
+        for cx_tile in range(10, total_cols - 14, 7):
             c_item = Coin(float(cx_tile * TS + 4), 0.0, ground_y=GROUND_ROW * TS, y_offset=54.0, world_static=True)
             room.items.append(c_item)
+    elif stage.archetype == "sky_raid":
+        aerial_cnt = sum(1 for e in room.enemies if e.is_aerial)
+        need = max(0, int(stage.target_value * 1.5) - aerial_cnt)
+        if need > 0:
+            step_c = max(6, (total_cols - 32) // max(1, need))
+            for k in range(need):
+                fx = float((16 + k * step_c) * TS)
+                fy = float((7 + (k % 3) * 2) * TS)
+                room.enemies.append(FlyerEnemy(fx, fy, map_id=map_id))
+
+    # Gài 1 Hóa Thạch Cổ Đại hiếm ở tuyến khám phá trên cao nếu không có Phòng Bí Mật
+    if bonus_room is None and star_candidates:
+        fx, fy = star_candidates[len(star_candidates) // 2]
+        fossil_slot = ((stage.stage_num - 1) % 3) + 1
+        fos = FossilRelicItem(fx + 48.0, 0.0, ground_y=int(fy + 64), fossil_id=f"{map_id}_{fossil_slot}", world_static=True)
+        fos.base_y = fy - 12.0
+        fos.y = fos.base_y
+        room.items.append(fos)
 
     return BuiltLevel(
         main_room=room,
@@ -885,20 +1319,32 @@ def build_campaign_level(stage: StageConfig) -> BuiltLevel:
 
 
 def build_solo_platformer_level(mode: str, map_id: str, seed: int | None = None) -> BuiltLevel:
-    """Xây dựng màn Phiêu Lưu Mario cho chế độ Chơi Đơn (Classic / Time Attack / Endless)."""
+    """Xây dựng màn Phiêu Lưu DinoRacer dài & đa dạng cho Chơi Đơn (Classic / Time Attack / Endless)."""
     rng = random.Random(seed if seed is not None else random.randint(1, 999999))
     pool = _choose_chunk_pool(map_id, "sprint")
-    num_chunks = 7 if mode == "classic" else 6
+    num_chunks = 11 if mode == "classic" else 8
 
     chosen: list[str] = ["start_safe"]
+    cp1 = num_chunks // 3
+    cp2 = (num_chunks * 2) // 3
+    sig_q = list(pool[:3])
+    rng.shuffle(sig_q)
     for i in range(num_chunks):
-        if i == num_chunks // 2:
+        if i == cp1:
             chosen.append("checkpoint_rest")
             if mode == "classic":
                 chosen.append("pipe_secret_plaza")
                 continue
-        cands = [k for k in pool if k != chosen[-1]]
-        chosen.append(rng.choice(cands or pool))
+        elif i == cp2 and mode == "classic":
+            chosen.append("checkpoint_rest")
+        if sig_q:
+            pick = sig_q.pop(0)
+            if pick == chosen[-1] and len(pool) > 1:
+                pick = rng.choice([k for k in pool if k != chosen[-1]])
+            chosen.append(pick)
+        else:
+            cands = [k for k in pool if k != chosen[-1]]
+            chosen.append(rng.choice(cands or pool))
     if mode == "classic":
         chosen.append("flagpole_finale")
 
@@ -913,19 +1359,19 @@ def build_solo_platformer_level(mode: str, map_id: str, seed: int | None = None)
     powerups = ("shield", "sword", "double_jump", "magnet", "speed", "x2", "energy_orb", "fever_star")
     star_cands: list[tuple[float, float]] = []
     pipes: list[tuple[int, int]] = []
-    cp_col: Optional[int] = None
+    cp_cols: list[int] = []
 
     col_cursor = 0
     for key in chosen:
         if key == "checkpoint_rest":
-            cp_col = col_cursor + 7
+            cp_cols.append(col_cursor + 7)
         col_cursor += _stamp_blueprint(
             tm, CHUNK_LIBRARY[key], col_cursor, map_id, rng, room,
-            powerup_pool=powerups, enemy_density=1.05,
+            powerup_pool=powerups, enemy_density=1.08,
             star_coin_candidates=star_cands, pipe_positions=pipes,
         )
 
-    if cp_col is not None:
+    for cp_col in cp_cols:
         room.checkpoints.append(CheckpointFlag(float(cp_col * TS + 24), float(GROUND_ROW * TS)))
     if mode == "classic":
         room.goal_flagpole = GoalFlagpole(float((total_cols - 9) * TS + 24), float(GROUND_ROW * TS), height=288)

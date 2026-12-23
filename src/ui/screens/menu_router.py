@@ -26,8 +26,6 @@ from src.ui.screens.campaign_screen import (
 )
 from src.ui.screens.main_menu import draw_main_screen, get_main_entries
 from src.ui.screens.mode_setup import (
-    draw_pve_setup_screen,
-    draw_pvp_setup_screen,
     draw_solo_screen,
     get_solo_entries,
 )
@@ -43,12 +41,11 @@ from src.ui.screens.profile_screen import (
     handle_profile_click,
     handle_profile_event,
 )
+from src.ui.screens.ai_lab_screen import draw_ai_lab_screen, get_ai_lab_entries
 from src.ui.screens.quests_screen import draw_quests_screen, handle_quests_click
 from src.ui.screens.settings_screen import (
     adjust_setting,
-    draw_ai_lab_screen,
     draw_settings_screen,
-    get_ai_lab_entries,
     get_settings_rows,
 )
 from src.ui.screens.shop_screen import activate_shop_skin, draw_shop_screen, handle_shop_pack_click
@@ -68,8 +65,6 @@ class MenuRouter:
     STATE_WORKSHOP = "workshop"
     STATE_QUESTS = "quests"
     STATE_SOLO = "solo"
-    STATE_AI_SELECT = "ai_select"
-    STATE_PVP_SETUP = "pvp_setup"
     STATE_SHOP = "shop"
     STATE_ACHIEVEMENTS = "achievements"
     STATE_STATS = "stats"
@@ -92,6 +87,14 @@ class MenuRouter:
 
         self.state = initial_state
         self.selected = 0
+        self.solo_tab = "solo"
+        self.workshop_tab = "combat"
+        self.workshop_selected_id = "boss_damage"
+        self.ai_lab_model_idx = 0
+        self.ai_lab_map = "valley"
+        self.ai_lab_stage = 0
+        self.ai_lab_steps = 100000
+        self.ai_lab_resume = False
         self.selected_ai_type = "ppo"
         self.selected_bot_count = 2
         self.selected_pve_mode = "race"
@@ -161,6 +164,21 @@ class MenuRouter:
         elif group == "selected_map":
             s.selected_map = value
             s.save()
+        elif group == "solo_tab":
+            self.solo_tab = value if value in ("solo", "pve") else "solo"
+            self.selected = 0
+        elif group == "workshop_tab":
+            self.workshop_tab = value if value in ("combat", "survival", "economy") else "combat"
+        elif group == "ai_lab_model":
+            self.ai_lab_model_idx = int(value) if value.isdigit() else 0
+        elif group == "ai_lab_map":
+            self.ai_lab_map = value
+        elif group == "ai_lab_stage":
+            self.ai_lab_stage = int(value) if value.isdigit() else 0
+        elif group == "ai_lab_steps":
+            self.ai_lab_steps = int(value) if value.isdigit() else 100000
+        elif group == "ai_lab_resume":
+            self.ai_lab_resume = (value == "1")
         elif group == "bot_count":
             self.selected_bot_count = max(1, min(3, int(value)))
         elif group == "pve_mode":
@@ -213,10 +231,6 @@ class MenuRouter:
                     self._set_state(self.STATE_QUESTS)
                 elif act == "solo":
                     self._set_state(self.STATE_SOLO)
-                elif act == "pve":
-                    self._set_state(self.STATE_AI_SELECT)
-                elif act == "pvp":
-                    self._set_state(self.STATE_PVP_SETUP)
                 elif act == "online":
                     self._set_state(self.STATE_ONLINE_LOBBY)
                 elif act == "shop":
@@ -230,25 +244,19 @@ class MenuRouter:
                 elif act == "Quit":
                     return "Quit"
         elif self.state == self.STATE_SOLO:
-            entries = get_solo_entries()
+            entries = get_solo_entries(self)
             if 0 <= self.selected < len(entries):
                 play_sound("menu_click", volume=0.7)
                 return entries[self.selected][2]
-        elif self.state == self.STATE_AI_SELECT:
-            play_sound("menu_click", volume=0.7)
-            return f"PVE:{self.selected_bot_count}:{self.selected_pve_mode}"
-        elif self.state == self.STATE_PVP_SETUP:
-            play_sound("menu_click", volume=0.7)
-            return "PVP(VS PLAYER)"
         elif self.state == self.STATE_ONLINE_LOBBY:
             play_sound("menu_click", volume=0.7)
             action = "create" if self.selected == 0 else "quick"
             return f"ONLINE:{self.online_mode}:{action}"
         elif self.state == self.STATE_AI_LAB:
-            entries = get_ai_lab_entries()
+            entries = get_ai_lab_entries(self)
             if 0 <= self.selected < len(entries):
                 play_sound("menu_click", volume=0.7)
-                return entries[self.selected][1]
+                return entries[self.selected][2]
         elif self.state == self.STATE_SHOP:
             activate_shop_skin(self, self.selected)
         elif self.state == self.STATE_SETTINGS:
@@ -273,10 +281,6 @@ class MenuRouter:
             draw_quests_screen(self, mouse_pos)
         elif self.state == self.STATE_SOLO:
             draw_solo_screen(self, mouse_pos)
-        elif self.state == self.STATE_AI_SELECT:
-            draw_pve_setup_screen(self, mouse_pos)
-        elif self.state == self.STATE_PVP_SETUP:
-            draw_pvp_setup_screen(self, mouse_pos)
         elif self.state == self.STATE_SHOP:
             draw_shop_screen(self, mouse_pos)
         elif self.state == self.STATE_ACHIEVEMENTS:
@@ -288,7 +292,7 @@ class MenuRouter:
         elif self.state == self.STATE_INFO:
             draw_info_screen(self)
         elif self.state == self.STATE_AI_LAB:
-            draw_ai_lab_screen(self)
+            draw_ai_lab_screen(self, mouse_pos)
         elif self.state == self.STATE_PROFILE:
             draw_profile_screen(self, mouse_pos)
         elif self.state == self.STATE_ONLINE_LOBBY:

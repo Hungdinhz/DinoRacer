@@ -14,7 +14,7 @@ import random
 import pygame
 
 import config.settings as gs
-from src.core.resources import get_hazard_sprite
+from src.core.resources import get_hazard_sprite, get_sheet
 from src.core.utils import get_cached_font
 
 
@@ -433,6 +433,237 @@ class VoidPortal(BiomeHazard):
         ry = self.height // 2 + 3 + pulse
         pts = [(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy)]
         pygame.draw.polygon(screen, (255, 212, 82), pts, 2)
+
+
+class LavaGeyser(BiomeHazard):
+    """Cột phun dung nham / hơi nóng theo chu kỳ: sủi bọt cảnh báo 0.8s -> phun cao 3 ô 1.2s -> nghỉ 1.6s."""
+    __slots__ = ("column_height", "erupting", "warning", "phase_offset", "variant")
+
+    def __init__(
+        self,
+        x: float,
+        speed: float,
+        ground_y: int = gs.GROUND_Y,
+        column_height: int = 156,
+        variant: str = "lava",
+        world_static: bool = True,
+    ) -> None:
+        super().__init__(x, ground_y - 44, 48, 44, speed, ground_y, "lava_geyser", world_static=world_static)
+        self.column_height = int(column_height)
+        self.variant = variant
+        self.erupting = False
+        self.warning = False
+        self.phase_offset = (x * 0.007) % 3.6
+        self._timer = self.phase_offset
+
+    def update(self, dt: float) -> None:
+        super().update(dt)
+        cycle = self._timer % 3.6
+        self.warning = 1.6 <= cycle < 2.4
+        self.erupting = cycle >= 2.4
+        self.damaging = self.erupting
+
+    def get_rect(self) -> pygame.Rect:
+        if not self.erupting:
+            return pygame.Rect(-999, -999, 1, 1)
+        return pygame.Rect(int(self.x + 8), int(self.ground_y - self.column_height), self.width - 16, self.column_height - 6)
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        gy = int(round(self.ground_y - oy))
+        if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
+            return
+        sp = get_hazard_sprite("lava_geyser", (self.width, self.height))
+        if sp is not None:
+            screen.blit(sp, (sx, sy))
+        else:
+            pygame.draw.rect(screen, (92, 52, 58), (sx + 4, sy + 18, self.width - 8, 26), border_radius=4)
+
+        col_main = (255, 102, 32) if self.variant == "lava" else (92, 224, 255)
+        col_core = (255, 232, 110) if self.variant == "lava" else (228, 252, 255)
+        if self.warning:
+            # Sủi bọt cảnh báo rõ ràng
+            for k in range(3):
+                by = sy + 12 - int(((self._timer * 48 + k * 11) % 24))
+                bx = sx + 12 + k * 12 + int(math.sin(self._timer * 14 + k) * 3)
+                pygame.draw.circle(screen, col_core, (bx, by), 4)
+        elif self.erupting:
+            wob = int(math.sin(self._timer * 24.0) * 3)
+            col_r = pygame.Rect(sx + 8 + wob // 2, gy - self.column_height, self.width - 16, self.column_height - 14)
+            pygame.draw.rect(screen, col_main, col_r, border_radius=8)
+            pygame.draw.rect(screen, col_core, col_r.inflate(-12, -8), border_radius=6)
+            pygame.draw.circle(screen, col_core, (col_r.centerx, col_r.top + 6), 12)
+
+
+class SawBlade(BiomeHazard):
+    """Lưỡi cưa đĩa gai tuần tra qua lại theo ray ngang hoặc dọc."""
+    __slots__ = ("origin_x", "origin_y", "travel_x", "travel_y", "move_speed", "_phase")
+
+    def __init__(
+        self,
+        x: float,
+        y: float,
+        ground_y: int = gs.GROUND_Y,
+        travel_x: float = 160.0,
+        travel_y: float = 0.0,
+        move_speed: float = 135.0,
+        world_static: bool = True,
+    ) -> None:
+        super().__init__(x, y, 48, 48, 0.0, ground_y, "saw_blade", world_static=world_static)
+        self.origin_x = float(x)
+        self.origin_y = float(y)
+        self.travel_x = float(travel_x)
+        self.travel_y = float(travel_y)
+        self.move_speed = float(move_speed)
+        self._phase = (x * 0.01) % math.tau
+        self.damaging = True
+
+    def update(self, dt: float) -> None:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        self._timer += dt
+        dist = max(24.0, math.hypot(self.travel_x, self.travel_y))
+        self._phase += dt * (self.move_speed / dist) * math.pi
+        t = 0.5 - 0.5 * math.cos(self._phase)
+        self.x = self.origin_x + self.travel_x * t
+        self.y = self.origin_y + self.travel_y * t
+
+    def get_rect(self) -> pygame.Rect:
+        return pygame.Rect(int(self.x + 8), int(self.y + 8), self.width - 16, self.height - 16)
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        if sx + self.width < -60 or sx > gs.SCREEN_WIDTH + 60:
+            return
+        # Đường ray tuần tra
+        p0 = (int(round(self.origin_x + 24 - ox)), int(round(self.origin_y + 24 - oy)))
+        p1 = (int(round(self.origin_x + self.travel_x + 24 - ox)), int(round(self.origin_y + self.travel_y + 24 - oy)))
+        pygame.draw.line(screen, (64, 72, 104), p0, p1, 4)
+        pygame.draw.circle(screen, (118, 134, 178), p0, 4)
+        pygame.draw.circle(screen, (118, 134, 178), p1, 4)
+
+        frames = get_sheet("hazards/saw_blade.png", 2, self.width, self.height)
+        if frames:
+            screen.blit(frames[int(self._timer * 18.0) % len(frames)], (sx, sy))
+        else:
+            pygame.draw.circle(screen, (215, 224, 240), (sx + 24, sy + 24), 20)
+
+
+class CrusherPillar(BiomeHazard):
+    """Cột đá/băng cổ đại giáng mạnh xuống sàn rồi từ từ kéo lên (có vệt bóng cảnh báo trên sàn)."""
+    __slots__ = ("top_y", "bottom_y", "state", "state_timer")
+
+    def __init__(
+        self,
+        x: float,
+        top_y: float,
+        ground_y: int = gs.GROUND_Y,
+        world_static: bool = True,
+    ) -> None:
+        super().__init__(x, top_y, 52, 68, 0.0, ground_y, "crusher_pillar", world_static=world_static)
+        self.top_y = float(top_y)
+        self.bottom_y = float(ground_y - self.height)
+        self.state = "wait_top"  # wait_top -> warn -> slam -> rest -> rise
+        self.state_timer = 0.9 + ((x * 0.003) % 0.8)
+        self.damaging = False
+
+    def update(self, dt: float) -> None:
+        dt = max(0.0, min(dt, gs.MAX_DT))
+        self._timer += dt
+        if self.state == "wait_top":
+            self.damaging = False
+            self.state_timer -= dt
+            if self.state_timer <= 0.0:
+                self.state = "warn"
+                self.state_timer = 0.55
+        elif self.state == "warn":
+            self.damaging = False
+            self.state_timer -= dt
+            if self.state_timer <= 0.0:
+                self.state = "slam"
+                self.damaging = True
+        elif self.state == "slam":
+            self.damaging = True
+            self.y += 720.0 * dt
+            if self.y >= self.bottom_y:
+                self.y = self.bottom_y
+                self.state = "rest"
+                self.state_timer = 0.75
+        elif self.state == "rest":
+            self.damaging = True
+            self.state_timer -= dt
+            if self.state_timer <= 0.0:
+                self.state = "rise"
+                self.damaging = False
+        elif self.state == "rise":
+            self.damaging = False
+            self.y -= 175.0 * dt
+            if self.y <= self.top_y:
+                self.y = self.top_y
+                self.state = "wait_top"
+                self.state_timer = 1.25
+
+    def get_rect(self) -> pygame.Rect:
+        if not self.damaging:
+            return pygame.Rect(-999, -999, 1, 1)
+        return pygame.Rect(int(self.x + 5), int(self.y + 8), self.width - 10, self.height - 8)
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        gy = int(round(self.ground_y - oy))
+        if sx + self.width < -30 or sx > gs.SCREEN_WIDTH + 30:
+            return
+        # Bóng cảnh báo trên sàn khi sắp giáng xuống
+        if self.state in ("warn", "slam"):
+            col = (255, 78, 86) if self.state == "slam" else (255, 208, 72)
+            pygame.draw.rect(screen, col, (sx + 6, gy - 6, self.width - 12, 6), border_radius=3)
+        # Xích treo phía trên
+        pygame.draw.line(screen, (92, 98, 128), (sx + self.width // 2, int(round(self.top_y - oy))), (sx + self.width // 2, sy), 4)
+        jx = int(math.sin(self._timer * 50.0) * 3) if self.state == "warn" else 0
+        sp = get_hazard_sprite("crusher_pillar", (self.width, self.height))
+        if sp is not None:
+            screen.blit(sp, (sx + jx, sy))
+        else:
+            pygame.draw.rect(screen, (96, 84, 112), (sx + jx, sy, self.width, self.height), border_radius=4)
+
+
+class WindTunnelZone(BiomeHazard):
+    """Luồng gió đẩy thẳng lên cao (updraft): bước vào nâng Dino bay bổng lên tầng cao bí mật!"""
+    __slots__ = ("lift_vy",)
+
+    def __init__(
+        self,
+        x: float,
+        speed: float,
+        ground_y: int = gs.GROUND_Y,
+        width: int = 72,
+        height: int = 240,
+        lift_vy: float = -480.0,
+        world_static: bool = True,
+    ) -> None:
+        super().__init__(x, ground_y - height, width, height, speed, ground_y, "wind_tunnel", world_static=world_static)
+        self.lift_vy = float(lift_vy)
+        self.damaging = False
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        gy = int(round(self.ground_y - oy))
+        if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
+            return
+        # Cửa gió ở đáy
+        vent = get_hazard_sprite("wind_tunnel", (self.width, 32))
+        if vent is not None:
+            screen.blit(vent, (sx, gy - 28))
+        # Dòng khí bay xoáy lên trên
+        for i in range(4):
+            off = (self._timer * 180.0 + i * (self.height / 4.0)) % max(40.0, float(self.height - 24))
+            wy = int(gy - 24 - off)
+            wx = sx + 14 + (i % 3) * 18 + int(math.sin(self._timer * 6.0 + i) * 5)
+            pygame.draw.line(screen, (185, 245, 255), (wx, wy), (wx, wy - 20), 2)
+            pygame.draw.polygon(screen, (132, 232, 255), [(wx, wy - 24), (wx - 5, wy - 16), (wx + 5, wy - 16)])
 
 
 class WindGustController:

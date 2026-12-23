@@ -391,6 +391,9 @@ class WorldSim:
             "flyer": (56, 38, True, True),
             "spiky": (42, 38, False, False),
             "shooter": (42, 46, True, False),
+            "charger": (52, 40, True, False),
+            "hopper": (44, 44, True, False),
+            "shield_guard": (48, 48, True, False),
         }
         w, h, stomp, aerial = dims.get(kind, (42, 40, True, False))
         en = SimEnemy(

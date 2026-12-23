@@ -315,6 +315,40 @@ class CounterOrbItem(Item):
             pygame.draw.polygon(screen, (255, 195, 65), pts)
 
 
+class FossilRelicItem(Item):
+    """Hóa Thạch Cổ Đại hiếm (18 mẫu, 3/Biome) ẩn trong Phòng Bí Mật và tuyến khám phá trên cao!"""
+
+    def __init__(
+        self,
+        x: float,
+        speed: float,
+        ground_y: int = gs.GROUND_Y,
+        fossil_id: str = "valley_1",
+        world_static: bool = True,
+    ) -> None:
+        super().__init__(x, speed, ground_y=ground_y, world_static=world_static)
+        self.width = 44
+        self.height = 44
+        self.fossil_id = fossil_id
+        self.base_y = float(ground_y - self.height - 20)
+        self.y = self.base_y
+        self.bonus_points = 35
+
+    def draw(self, screen: pygame.Surface, camera_offset: tuple[int, int] = (0, 0)) -> None:
+        ox, oy = camera_offset
+        sx, sy = int(round(self.x - ox)), int(round(self.y - oy))
+        if sx + self.width < -24 or sx > gs.SCREEN_WIDTH + 24:
+            return
+        cx, cy = sx + self.width // 2, sy + self.height // 2
+        glow_r = 24 + int(math.sin(self._bob_phase * 1.4) * 3)
+        pygame.draw.circle(screen, (255, 198, 65), (cx, cy), glow_r, 2)
+        sp = get_item_sprite("fossil")
+        if sp is not None:
+            screen.blit(sp, (sx, sy))
+        else:
+            pygame.draw.circle(screen, (242, 162, 42), (cx, cy), 18)
+
+
 POWERUP_CLASS_MAP = {
     "shield": Shield,
     "speed": SpeedItem,
@@ -328,6 +362,7 @@ POWERUP_CLASS_MAP = {
     "heart": HeartItem,
     "fever_star": FeverStarItem,
     "counter_orb": CounterOrbItem,
+    "fossil": FossilRelicItem,
 }
 
 

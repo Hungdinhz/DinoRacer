@@ -19,7 +19,7 @@ class TestSkillsAndBiomeHazards(HeadlessGameTestCase):
             s.skin_dino = entry["id"]
             gm = SoloPlatformerSession(self.screen, mode="classic", map_id="valley")
             gm.show_tutorial = False
-            gm.skill.energy = gs.SKILL_MAX_ENERGY
+            gm.skill.energy = gm.skill.max_energy
             self.assertTrue(gm.skill.is_ready, f"Skill for {entry['id']} should be ready at 100%")
 
             gm.room.enemies = [WalkerEnemy(gm.dino.x + 90, gm.dino.y + 30, map_id="valley")]
@@ -49,7 +49,7 @@ class TestSkillsAndBiomeHazards(HeadlessGameTestCase):
         gm.check_items()
         self.assertGreater(gm.skill.energy, start_e + 30.0)
 
-        for _ in range(3):
+        for _ in range(6):
             star = FeverStarItem(gm.dino.x + 8, 0.0, ground_y=int(gm.dino.y + gm.dino.height))
             star.world_static = True
             star.base_y = gm.dino.y + 10

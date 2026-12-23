@@ -88,14 +88,15 @@ def draw_stats_screen(router: "MenuRouter") -> None:
 
     profile = get_profile()
     d = profile.data
+    fossils = profile.get_collected_fossils()
     rows = [
         (t("stat_story_stars"), f"{profile.total_campaign_stars()} / {TOTAL_CAMPAIGN_STARS}"),
         (t("stat_bosses_slain"), f"{len(profile.defeated_bosses())} / 6"),
+        ("Hóa Thạch Cổ Đại (Thưởng Bộ Biome)", f"{len(fossils)} / 18"),
         (t("stat_classic_best"), str(profile.get_highscore("classic"))),
         (t("stat_endless_best"), str(profile.get_highscore("endless"))),
         (t("stat_time_best"), str(profile.get_highscore("time_attack"))),
         (t("stat_total_games"), str(d.get("total_games", 0))),
-        (t("stat_total_obs"), str(d.get("total_obstacles", 0))),
         (t("stat_coins"), f"{profile.coins} {t('coins_label')}  |  {profile.gems} {t('gems_label')}"),
     ]
     card = pygame.Rect(gs.SCREEN_WIDTH // 2 - 360, 134, 720, 470)

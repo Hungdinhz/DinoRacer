@@ -107,6 +107,8 @@ class UILayer:
         coins_run: int = 0,
         combo_mult: int = 1,
         extra_line: Optional[str] = None,
+        style_rank: str = "",
+        style_bonus_pct: int = 0,
     ) -> None:
         self.hud.draw_score(
             screen,
@@ -115,6 +117,8 @@ class UILayer:
             coins_run=coins_run,
             combo_mult=combo_mult,
             extra_line=extra_line,
+            style_rank=style_rank,
+            style_bonus_pct=style_bonus_pct,
         )
 
     def draw_buffs(
@@ -155,6 +159,10 @@ class UILayer:
         skill_color: Tuple[int, int, int],
         fever_gauge: float,
         fever_active_ratio: float,
+        skill_max_energy: float = gs.SKILL_MAX_ENERGY,
+        fever_max_gauge: float = gs.FEVER_MAX,
+        dash_cd: float = 0.0,
+        dash_max_cd: float = gs.PLAT_DASH_COOLDOWN,
     ) -> None:
         self.hud.draw_skill_and_fever_bars(
             screen,
@@ -164,6 +172,10 @@ class UILayer:
             skill_color=skill_color,
             fever_gauge=fever_gauge,
             fever_active_ratio=fever_active_ratio,
+            skill_max_energy=skill_max_energy,
+            fever_max_gauge=fever_max_gauge,
+            dash_cd=dash_cd,
+            dash_max_cd=dash_max_cd,
         )
 
     def draw_story_hud(

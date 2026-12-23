@@ -1,6 +1,6 @@
 """
-Settings & AI Lab Screens - Cài đặt hệ thống (Âm lượng, Ngôn ngữ, Cảm ứng, Fullscreen)
-và Phòng Thí Nghiệm AI (PC AI Lab: NEAT Visual Training & Supervised MLP Training).
+Settings Screen - Cài đặt hệ thống (Âm lượng, Ngôn ngữ, Cảm ứng, Rung màn hình, Phóng nguyên Pixel-Art, Fullscreen).
+(AI Lab Trực Quan đã được nâng cấp và tách riêng tại src/ui/screens/ai_lab_screen.py)
 """
 from __future__ import annotations
 
@@ -17,12 +17,6 @@ from src.ui.widgets import draw_animated_button
 
 if TYPE_CHECKING:
     from src.ui.screens.menu_router import MenuRouter
-
-
-def get_ai_lab_entries() -> list[tuple[str, str]]:
-    return [
-        ("ai_lab_ppo_guide", "AI Training Guide"),
-    ]
 
 
 def get_settings_rows(router: "MenuRouter") -> list[tuple[str, str]]:
@@ -117,34 +111,3 @@ def draw_settings_screen(router: "MenuRouter") -> None:
 
     hint = router.font_tiny.render(t("settings_hint"), True, (235, 225, 210))
     router.screen.blit(hint, hint.get_rect(center=(gs.SCREEN_WIDTH // 2, gs.SCREEN_HEIGHT - 24)))
-
-
-def draw_ai_lab_screen(router: "MenuRouter") -> None:
-    title = router.font_sub.render("AI Training Lab (PPO / ONNX)", True, (255, 215, 80))
-    router.screen.blit(title, title.get_rect(center=(gs.SCREEN_WIDTH // 2, 98)))
-    desc_lines = [
-        "Bot AI sử dụng môi trường Gymnasium trực tiếp trên WorldSim 60Hz.",
-        "Huấn luyện: python tools/train_ppo.py  |  Xuất ONNX: python tools/export_onnx.py",
-        "Chi tiết đầy đủ xem tại tài liệu: docs/AI_TRAINING.md",
-    ]
-    for i, dl in enumerate(desc_lines):
-        s_txt = router.font_small.render(dl, True, (215, 228, 250))
-        router.screen.blit(s_txt, s_txt.get_rect(center=(gs.SCREEN_WIDTH // 2, 178 + i * 32)))
-
-    entries = get_ai_lab_entries()
-    router._button_rects = []
-    btn_w, btn_h = 480, 68
-    start_y = 320
-    for idx, (_, label) in enumerate(entries):
-        rect = pygame.Rect(gs.SCREEN_WIDTH // 2 - btn_w // 2, start_y + idx * 95, btn_w, btn_h)
-        router._button_rects.append(rect)
-        draw_animated_button(
-            router.screen,
-            router._hover_scales,
-            router.font_btn,
-            router.font_tiny,
-            idx,
-            rect,
-            label,
-            idx == router.selected,
-        )

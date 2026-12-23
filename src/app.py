@@ -21,7 +21,7 @@ from src.gameplay.platformer_session import (
     run_platformer_time_attack,
 )
 from src.gameplay.story_session import run_boss_rush, run_story_stage
-from src.gameplay.versus_mode import run_pve_mode, run_pvp_mode
+from src.gameplay.versus_mode import run_pve_mode
 from src.ui.screens.menu_router import MenuRouter
 
 
@@ -115,10 +115,6 @@ class AppController:
                 play_music("music_gameplay", loop=True, force_restart=True)
                 outcome = await run_pve_mode(screen, bot_count=bot_count, boss_coop=boss_coop)
 
-            elif choice == "PVP(VS PLAYER)":
-                play_music("music_gameplay", loop=True, force_restart=True)
-                outcome = await run_pvp_mode(screen)
-
             elif choice.startswith("ONLINE:"):
                 parts = choice.split(":")
                 o_mode = parts[1] if len(parts) > 1 else "pve"
@@ -138,13 +134,12 @@ class AppController:
                     await _show_brief_status(screen, "Online Multiplayer", outcome.split(":", 1)[1], duration=3.0)
                     next_menu_state = MenuRouter.STATE_ONLINE_LOBBY
 
-            elif choice == "AI Training Guide" and not is_web():
-                await _show_brief_status(
-                    screen,
-                    "AI Training (PPO / ONNX)",
-                    "Xem docs/AI_TRAINING.md • python tools/train_ppo.py",
-                    duration=3.2,
-                )
+            elif choice.startswith("AILAB:") and not is_web():
+                from src.gameplay.ai_lab_session import run_ai_lab_action
+                play_music("music_gameplay", loop=True, force_restart=True)
+                outcome = await run_ai_lab_action(screen, choice)
+                if outcome == "ai_lab":
+                    next_menu_state = MenuRouter.STATE_AI_LAB
 
             if outcome == "quit_app":
                 stop_music()
